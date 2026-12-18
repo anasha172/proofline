@@ -336,3 +336,14 @@ describe("provider chain: Groq, then Gemini, then rules", () => {
     expect((sent.response_format as { type: string }).type).toBe("json_schema");
   });
 });
+
+describe("provider error notes", () => {
+  it("keep a short error code but never the message", async () => {
+    const gemini: Provider = { name: "gemini", url: "https://gemini.test/chat", apiKey: "m", model: "gemini-3.5-flash-lite" };
+    const f = (async () =>
+      new Response(JSON.stringify({ error: { code: 503, message: "Overloaded for project 123456 org_SECRET", status: "UNAVAILABLE" } }), { status: 503 })) as unknown as typeof fetch;
+    const out = await runWith(fixture("demo").request, { providers: [gemini], fetchImpl: f });
+    expect(out.e.notes[0]).toBe("gemini failed: HTTP 503 UNAVAILABLE");
+    expect(JSON.stringify(out.e.notes)).not.toMatch(/SECRET|123456/);
+  });
+});

@@ -550,7 +550,19 @@ export async function extractWithModel(
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${provider.apiKey}` },
       body: JSON.stringify(requestBody(provider, messages)),
     });
-    if (!res.ok) throw new ProviderError(`HTTP ${res.status}${res.status === 429 ? " rate limited" : ""}`);
+    if (!res.ok) {
+      // Keep only a short machine code (e.g. "UNAVAILABLE", "rate_limit_exceeded"); never the message,
+      // which can carry account identifiers.
+      let code = "";
+      try {
+        const e = ((await res.json()) as { error?: { status?: unknown; code?: unknown; type?: unknown } })?.error;
+        const c = [e?.status, e?.code, e?.type].find((x) => typeof x === "string" && /^[A-Za-z_]{3,40}$/.test(x));
+        if (c) code = ` ${c}`;
+      } catch {
+        /* body not JSON */
+      }
+      throw new ProviderError(`HTTP ${res.status}${res.status === 429 ? " rate limited" : ""}${code}`);
+    }
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     const content = data.choices?.[0]?.message?.content;
     if (!content) throw new ProviderError("empty response");
