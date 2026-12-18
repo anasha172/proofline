@@ -175,21 +175,50 @@ describe("parser tolerance", () => {
   });
 });
 
-/* ---------------- Phase 3: model extraction with fallback ---------------- */
-import { extract, grounded } from "../src/engine/extract";
+describe("Phase 3 paired cases (rules path)", () => {
+  it.each(["paired-cgpa-drops", "paired-backlog-appears", "paired-draft-becomes-final"])("%s", (name) => {
+    const f = fixture(name);
+    const out = runRules(f.request);
+    expect({ decision: out.decision, evidence: out.evidence }).toEqual(f.expected);
+  });
+});
 
-const DEMO_MODEL_OUTPUT = {
-  student: "Asha",
-  drive: "Nexa",
-  records: [
-    { id: "D1", kind: "policy", drive: "nexa", status: "unspecified", authority: "official", subject: null, rules: [{ field: "min_cgpa", op: ">=", value: 7 }, { field: "active_backlogs", op: "<=", value: 0 }], facts: [], refs: [], date: null },
-    { id: "D2", kind: "policy", drive: "nexa", status: "draft", authority: "official", subject: null, rules: [{ field: "cgpa", op: ">=", value: 7.5 }], facts: [], refs: [], date: null },
-    { id: "D3", kind: "student_fact", drive: null, status: "unspecified", authority: "official", subject: "asha", rules: [], facts: [{ field: "cgpa", value: 7.2 }], refs: [], date: null },
-    { id: "D5", kind: "student_fact", drive: null, status: "unspecified", authority: "official", subject: "asha", rules: [], facts: [{ field: "backlogs", value: 0 }], refs: [], date: null },
+
+/* ---------------- Rules first; the model only reads what the rules could not parse ---------------- */
+import { beforeEach } from "vitest";
+import { breaker, extract, grounded, needsModel, BREAKER_MS, type Provider } from "../src/engine/extract";
+
+/** D5 uses "KTs", which the rules do not read as backlogs, so only D5 should go to the model. */
+const KT_CASE = {
+  case_id: "KT",
+  question: "Does Asha qualify for the Nexa drive?",
+  documents: [
+    { id: "D1", text: "Nexa requires a CGPA of at least 7.0 and zero active backlogs." },
+    { id: "D2", text: "Draft policy: Nexa requires a CGPA of at least 7.5." },
+    { id: "D3", text: "Official record: Asha, CGPA 7.2." },
+    { id: "D5", text: "Exam cell: Asha has 2 KTs pending in semester 5." },
   ],
 };
-const okFetch = (content: unknown) =>
-  (async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), { status: 200 })) as unknown as typeof fetch;
+const D5_MODEL = {
+  student: "asha",
+  drive: "nexa",
+  records: [{ id: "D5", kind: "student_fact", drive: null, status: "unspecified", authority: "official", subject: "asha", rules: [], facts: [{ field: "backlogs", value: 2 }], refs: [], date: null }],
+};
+const groq: Provider = { name: "groq", url: "https://groq.test/chat", apiKey: "g", model: "openai/gpt-oss-120b" };
+const gemini: Provider = { name: "gemini", url: "https://gemini.test/chat", apiKey: "m", model: "gemini-3.5-flash-lite" };
+
+type Call = { url: string; body: { messages: { role: string; content: string }[] } & Record<string, unknown> };
+function recorder(respond: () => Response | Promise<Response>) {
+  const calls: Call[] = [];
+  const f = (async (url: string, init: RequestInit) => {
+    calls.push({ url, body: JSON.parse(init.body as string) });
+    return respond();
+  }) as unknown as typeof fetch;
+  return { calls, f };
+}
+const answer = (content: unknown) => () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }));
+const hang = ((_u: string, init: RequestInit) =>
+  new Promise((_r, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))))) as unknown as typeof fetch;
 
 async function runWith(request: unknown, opts: Parameters<typeof extract>[1]) {
   const parsed = parseCase(request);
@@ -199,69 +228,91 @@ async function runWith(request: unknown, opts: Parameters<typeof extract>[1]) {
   return { ...validateResponse(v, parsed.documents.map((d) => d.id), res.fallbackPolicyId), e };
 }
 
-describe("model extraction", () => {
-  const demo = fixture("demo").request;
+describe("rules first", () => {
+  beforeEach(() => breaker.reset());
 
-  it("uses the model output when it is valid, canonicalising field names", async () => {
-    const out = await runWith(demo, { apiKey: "test", fetchImpl: okFetch(DEMO_MODEL_OUTPUT), timeoutMs: 1000 });
-    expect(out.e.source).toBe("model");
-    expect(out.e.records[0].rules[0].field).toBe("cgpa");
+  it("never calls the model when the rules parse every record (demo)", async () => {
+    const { calls, f } = recorder(answer(D5_MODEL));
+    const out = await runWith(fixture("demo").request, { providers: [groq], fetchImpl: f });
+    expect(calls).toHaveLength(0);
+    expect(out.e.source).toBe("rules");
+    expect(out.e.notes).toEqual(["model not needed: the rules parsed every record"]);
     expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
   });
 
-  it("sends temperature 0 and a strict json_schema to Groq", async () => {
-    let sent: Record<string, unknown> = {};
-    const spy = (async (_u: string, init: RequestInit) => {
-      sent = JSON.parse(init.body as string);
-      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(DEMO_MODEL_OUTPUT) } }] }));
-    }) as unknown as typeof fetch;
-    await runWith(demo, { apiKey: "test", model: "openai/gpt-oss-120b", fetchImpl: spy, timeoutMs: 1000 });
-    expect(sent.temperature).toBe(0);
-    expect((sent.response_format as { type: string }).type).toBe("json_schema");
+  it("flags only the record the rules could not parse", () => {
+    const parsed = parseCase(KT_CASE);
+    const r = extractRules(parsed);
+    const flagged = parsed.documents.filter((d, i) => needsModel(d, r.records[i], r.student, r.drive)).map((d) => d.id);
+    expect(flagged).toEqual(["D5"]);
   });
 
-  it("drops a number the record text does not contain", async () => {
-    const bad = structuredClone(DEMO_MODEL_OUTPUT);
-    bad.records[2].facts = [{ field: "cgpa", value: 9.9 }];
-    const out = await runWith(demo, { apiKey: "test", fetchImpl: okFetch(bad), timeoutMs: 1000 });
-    expect(out.e.notes.join(" ")).toMatch(/dropped cgpa=9.9/);
+  it("sends only that record to the model and merges the answer", async () => {
+    const { calls, f } = recorder(answer(D5_MODEL));
+    const out = await runWith(KT_CASE, { providers: [groq], fetchImpl: f });
+    expect(calls).toHaveLength(1);
+    const sent = JSON.parse(calls[0].body.messages[1].content) as { records: { id: string }[] };
+    expect(sent.records.map((r) => r.id)).toEqual(["D5"]);
+    expect(calls[0].body.temperature).toBe(0);
+    expect(out.e.source).toBe("rules+model");
+    expect(out.e.modelIds).toEqual(["D5"]);
+    expect(out).toMatchObject({ decision: "ineligible", evidence: ["D1", "D5"] });
+  });
+
+  it("without the model the same case is still a valid answer", async () => {
+    const out = await runWith(KT_CASE, { providers: [] });
+    expect(out.e.notes[1]).toBe("model skipped: no model API key configured");
+    expect(out).toMatchObject({ decision: "insufficient_info", evidence: ["D1", "D3"] });
+  });
+});
+
+describe("model failures: no retry, rules answer, circuit breaker", () => {
+  beforeEach(() => breaker.reset());
+
+  it.each([
+    ["HTTP 429", () => new Response('{"error":{"message":"Rate limit reached in organization org_SECRET","code":"rate_limit_exceeded"}}', { status: 429 }), "groq failed: HTTP 429 rate limited rate_limit_exceeded"],
+    ["HTTP 503", () => new Response('{"error":{"status":"UNAVAILABLE","message":"overloaded project 12345"}}', { status: 503 }), "groq failed: HTTP 503 UNAVAILABLE"],
+    ["junk JSON", answer("not an object") as () => Response, "groq failed"],
+  ])("%s: one call, no retry, rules answer, breaker opens", async (_n, respond, note) => {
+    const { calls, f } = recorder(respond);
+    const out = await runWith(KT_CASE, { providers: [groq, gemini], fetchImpl: f });
+    expect(calls).toHaveLength(1); // no retry, no second provider
+    expect(calls[0].url).toBe(groq.url);
+    expect(out.e.source).toBe("rules");
+    expect(out.e.notes[1]).toContain(note);
+    expect(JSON.stringify(out.e.notes)).not.toMatch(/SECRET|12345/);
+    expect(out).toMatchObject({ decision: "insufficient_info", evidence: ["D1", "D3"] });
+    expect(breaker.isOpen()).toBe(true);
+  });
+
+  it("a timeout returns the rules answer at the hard limit", async () => {
+    const t0 = Date.now();
+    const out = await runWith(KT_CASE, { providers: [groq], fetchImpl: hang, timeoutMs: 80 });
+    expect(Date.now() - t0).toBeLessThan(600);
+    expect(out.e.notes[1]).toMatch(/groq failed: timeout after 80 ms; rules answer used; model paused for 60 s/);
     expect(out.decision).toBe("insufficient_info");
   });
 
-  it("fills a record the model skipped from the rule extractor", async () => {
-    const partial = { ...DEMO_MODEL_OUTPUT, records: DEMO_MODEL_OUTPUT.records.filter((r) => r.id !== "D5") };
-    const out = await runWith(demo, { apiKey: "test", fetchImpl: okFetch(partial), timeoutMs: 1000 });
-    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
+  it("while the breaker is open the model is not called", async () => {
+    breaker.trip();
+    const { calls, f } = recorder(answer(D5_MODEL));
+    const out = await runWith(KT_CASE, { providers: [groq], fetchImpl: f });
+    expect(calls).toHaveLength(0);
+    expect(out.e.notes[1]).toMatch(/model skipped: circuit open for \d+ s after a failure/);
   });
 
-  it.each([
-    ["HTTP 500", (async () => new Response("boom", { status: 500 })) as unknown as typeof fetch, /HTTP 500/],
-    ["non-JSON content", okFetch("not an object") , /./],
-    ["thrown network error", (async () => { throw new Error("ECONNRESET"); }) as unknown as typeof fetch, /ECONNRESET/],
-  ])("falls back to rules on %s", async (_n, f, note) => {
-    const out = await runWith(demo, { apiKey: "test", fetchImpl: f, timeoutMs: 1000 });
-    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
-    expect(out.e.notes.join(" ")).toMatch(note);
+  it("the breaker closes after 60 seconds", () => {
+    const now = Date.now();
+    breaker.trip(now);
+    expect(breaker.isOpen(now + BREAKER_MS - 1)).toBe(true);
+    expect(breaker.isOpen(now + BREAKER_MS + 1)).toBe(false);
   });
 
-  it("falls back to rules on a timeout", async () => {
-    const slow = ((_u: string, init: RequestInit) =>
-      new Promise((_r, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))))) as unknown as typeof fetch;
-    const t0 = Date.now();
-    const out = await runWith(demo, { apiKey: "test", fetchImpl: slow, timeoutMs: 50 });
-    expect(Date.now() - t0).toBeLessThan(1000);
-    expect(out.e.source).toBe("rules");
-    expect(out.e.notes[0]).toMatch(/timeout after 50 ms/);
-    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
-  });
-
-  it("uses rules with no API key, and never calls fetch", async () => {
-    let called = false;
-    const f = (async () => { called = true; return new Response("{}"); }) as unknown as typeof fetch;
-    const out = await runWith(demo, { apiKey: undefined, fetchImpl: f });
-    expect(called).toBe(false);
-    expect(out.e.notes[0]).toMatch(/no model API key configured/);
-    expect(out.decision).toBe("eligible");
+  it("drops a number the record text does not contain", async () => {
+    const bad = structuredClone(D5_MODEL);
+    bad.records[0].facts = [{ field: "backlogs", value: 0 }, { field: "cgpa", value: 9.9 }];
+    const out = await runWith(KT_CASE, { providers: [groq], fetchImpl: recorder(answer(bad)).f });
+    expect(out.e.notes.join(" ")).toMatch(/dropped cgpa=9.9, number not in the text/);
   });
 
   it("grounding accepts number words and zero phrases", () => {
@@ -269,81 +320,5 @@ describe("model extraction", () => {
     expect(grounded("Asha has no active backlogs.", 0)).toBe(true);
     expect(grounded("CGPA 7.20 on record", 7.2)).toBe(true);
     expect(grounded("CGPA 7.2", 7.5)).toBe(false);
-  });
-});
-
-describe("Phase 3 paired cases (rules path)", () => {
-  it.each(["paired-cgpa-drops", "paired-backlog-appears", "paired-draft-becomes-final"])("%s", (name) => {
-    const f = fixture(name);
-    const out = runRules(f.request);
-    expect({ decision: out.decision, evidence: out.evidence }).toEqual(f.expected);
-  });
-});
-
-/* ---------------- Phase 5: provider chain ---------------- */
-import type { Provider } from "../src/engine/extract";
-
-describe("provider chain: Groq, then Gemini, then rules", () => {
-  const demo = fixture("demo").request;
-  const groq: Provider = { name: "groq", url: "https://groq.test/chat", apiKey: "g", model: "openai/gpt-oss-120b" };
-  const gemini: Provider = { name: "gemini", url: "https://gemini.test/chat", apiKey: "m", model: "gemini-3.5-flash-lite" };
-  const route = (handlers: Record<string, () => Response | Promise<Response>>) =>
-    (async (url: string) => handlers[new URL(url).host]()) as unknown as typeof fetch;
-  const good = () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(DEMO_MODEL_OUTPUT) } }] }));
-
-  it("uses Groq when it answers", async () => {
-    const out = await runWith(demo, { providers: [groq, gemini], fetchImpl: route({ "groq.test": good, "gemini.test": () => { throw new Error("should not be called"); } }) });
-    expect(out.e.model).toBe("groq/openai/gpt-oss-120b");
-    expect(out.decision).toBe("eligible");
-  });
-
-  it("moves to Gemini on a Groq 429, without echoing the error body", async () => {
-    const out = await runWith(demo, {
-      providers: [groq, gemini],
-      fetchImpl: route({ "groq.test": () => new Response('{"error":{"message":"Rate limit reached in organization org_SECRET"}}', { status: 429 }), "gemini.test": good }),
-    });
-    expect(out.e.model).toBe("gemini/gemini-3.5-flash-lite");
-    expect(out.e.notes).toContain("groq failed: HTTP 429 rate limited");
-    expect(JSON.stringify(out.e.notes)).not.toMatch(/org_SECRET/);
-    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
-  });
-
-  it("accepts a JSON answer wrapped in a code fence", async () => {
-    const fenced = () => new Response(JSON.stringify({ choices: [{ message: { content: "```json\n" + JSON.stringify(DEMO_MODEL_OUTPUT) + "\n```" } }] }));
-    const out = await runWith(demo, { providers: [gemini], fetchImpl: route({ "gemini.test": fenced }) });
-    expect(out.e.source).toBe("model");
-  });
-
-  it("falls back to rules when every provider fails", async () => {
-    const out = await runWith(demo, {
-      providers: [groq, gemini],
-      fetchImpl: route({ "groq.test": () => new Response("x", { status: 429 }), "gemini.test": () => new Response("x", { status: 503 }) }),
-    });
-    expect(out.e.source).toBe("rules");
-    expect(out.e.notes).toEqual(["groq failed: HTTP 429 rate limited", "gemini failed: HTTP 503", "all model providers failed, rule extraction used"]);
-    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
-  });
-
-  it("sends Gemini temperature 0 and a json_schema response format", async () => {
-    let sent: Record<string, unknown> = {};
-    const spy = (async (_u: string, init: RequestInit) => {
-      sent = JSON.parse(init.body as string);
-      return good();
-    }) as unknown as typeof fetch;
-    await runWith(demo, { providers: [gemini], fetchImpl: spy });
-    expect(sent.model).toBe("gemini-3.5-flash-lite");
-    expect(sent.temperature).toBe(0);
-    expect((sent.response_format as { type: string }).type).toBe("json_schema");
-  });
-});
-
-describe("provider error notes", () => {
-  it("keep a short error code but never the message", async () => {
-    const gemini: Provider = { name: "gemini", url: "https://gemini.test/chat", apiKey: "m", model: "gemini-3.5-flash-lite" };
-    const f = (async () =>
-      new Response(JSON.stringify({ error: { code: 503, message: "Overloaded for project 123456 org_SECRET", status: "UNAVAILABLE" } }), { status: 503 })) as unknown as typeof fetch;
-    const out = await runWith(fixture("demo").request, { providers: [gemini], fetchImpl: f });
-    expect(out.e.notes[0]).toBe("gemini failed: HTTP 503 UNAVAILABLE");
-    expect(JSON.stringify(out.e.notes)).not.toMatch(/SECRET|123456/);
   });
 });

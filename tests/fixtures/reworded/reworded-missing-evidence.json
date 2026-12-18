@@ -1,0 +1,30 @@
+{
+  "name": "reworded-missing-evidence",
+  "rewords": "paired-missing-evidence",
+  "request": {
+    "case_id": "C-reworded-missing-evidence",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa's eligibility rule: CGPA not below 7.0, with no active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Draft policy: Nexa requires a CGPA of at least 7.5."
+      },
+      {
+        "id": "D3",
+        "text": "Asha's official CGPA stands at 7.2."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "insufficient_info",
+    "evidence": [
+      "D1",
+      "D3"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it."
+}

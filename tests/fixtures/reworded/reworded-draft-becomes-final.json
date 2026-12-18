@@ -1,0 +1,34 @@
+{
+  "name": "reworded-draft-becomes-final",
+  "rewords": "paired-draft-becomes-final",
+  "request": {
+    "case_id": "C-reworded-draft-becomes-final",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa requires a CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Approved Nexa criteria, superseding D1: GPA bar raised to 7.5; no outstanding backlogs allowed."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 7.2."
+      },
+      {
+        "id": "D5",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "ineligible",
+    "evidence": [
+      "D2",
+      "D3"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it."
+}

@@ -1,0 +1,34 @@
+{
+  "name": "reworded-demo",
+  "rewords": "demo",
+  "request": {
+    "case_id": "C-reworded-demo",
+    "question": "Can Asha sit for Nexa's campus placement?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Eligibility criteria for Nexa: a minimum cumulative GPA of 7.0, and candidates must have no pending backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Draft (not yet approved): Nexa cutoff to be 7.5 CGPA."
+      },
+      {
+        "id": "D3",
+        "text": "Transcript summary for Asha: CGPA = 7.2."
+      },
+      {
+        "id": "D5",
+        "text": "Registrar note: Asha currently has zero active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "eligible",
+    "evidence": [
+      "D1",
+      "D3",
+      "D5"
+    ]
+  }
+}

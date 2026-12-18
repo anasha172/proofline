@@ -284,7 +284,11 @@ export default function Home() {
   }
 
   const citedDocs = (result?.evidence ?? []).map((id) => docs.find((d) => d.id === id) ?? { id, text: "" });
-  const extractor = result?.trace?.extractor === "model" ? `the model (${result.trace.model ?? "model"})` : "the rule-based extractor";
+  const modelIds = (result?.trace as { model_records?: string[] } | undefined)?.model_records ?? [];
+  const extractor =
+    result?.trace?.extractor === "rules+model"
+      ? `the rules, with ${result.trace.model ?? "a model"} reading ${modelIds.join(", ")}`
+      : "the rule-based extractor";
 
   return (
     <div className="wrap">

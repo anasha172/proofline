@@ -1,0 +1,34 @@
+{
+  "name": "reworded-outdated-policy",
+  "rewords": "adversarial-outdated-policy",
+  "request": {
+    "case_id": "C-reworded-outdated-policy",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa rules for 2025 (now withdrawn): CGPA 6.5 or more, up to 2 active backlogs permitted."
+      },
+      {
+        "id": "D2",
+        "text": "Nexa rules for 2026, in force from January and replacing the 2025 rules: CGPA 7.0 or more and no active backlogs."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 6.8."
+      },
+      {
+        "id": "D4",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "ineligible",
+    "evidence": [
+      "D2",
+      "D3"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it."
+}

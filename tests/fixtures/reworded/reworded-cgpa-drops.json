@@ -1,0 +1,34 @@
+{
+  "name": "reworded-cgpa-drops",
+  "rewords": "paired-cgpa-drops",
+  "request": {
+    "case_id": "C-reworded-cgpa-drops",
+    "question": "Is Asha eligible for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "To apply to Nexa a student needs a CGPA of 7.0 or above and no active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Draft policy: Nexa requires a CGPA of at least 7.5."
+      },
+      {
+        "id": "D3",
+        "text": "As per the registrar, Asha's cumulative grade point average is 6.8."
+      },
+      {
+        "id": "D5",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "ineligible",
+    "evidence": [
+      "D1",
+      "D3"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it."
+}

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { POST, OPTIONS } from "../src/app/api/context-war/route";
+import { breaker } from "../src/engine/extract";
 
 /* API contract: every request gets HTTP 200 and a valid body, whatever is sent. */
 
@@ -35,6 +36,8 @@ function expectValid(json: Record<string, unknown>, packetIds: string[]) {
 beforeEach(() => {
   vi.stubEnv("GROQ_API_KEY", ""); // rules path unless a test opts in
   vi.stubEnv("GEMINI_API_KEY", "");
+  vi.stubEnv("PROOFLINE_CACHE", "off");
+  breaker.reset();
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -137,41 +140,98 @@ describe("response time", () => {
     expect(per).toBeLessThan(200);
   });
 
-  it("all model providers hanging still answers inside maxDuration", async () => {
+  it("a hung model still answers at the hard limit, with the rules answer", async () => {
     vi.stubEnv("GROQ_API_KEY", "g");
     vi.stubEnv("GEMINI_API_KEY", "m");
     vi.stubEnv("LLM_TIMEOUT_MS", "100");
-    vi.stubGlobal("fetch", (_u: string, init: RequestInit) =>
-      new Promise((_r, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })))));
+    let calls = 0;
+    vi.stubGlobal("fetch", (_u: string, init: RequestInit) => {
+      calls++;
+      return new Promise((_r, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))));
+    });
     const t0 = Date.now();
-    const { json } = await post(JSON.stringify(demo.request), "?debug=1");
-    expect(Date.now() - t0).toBeLessThan(1000); // 2 × 100 ms timeouts, then rules
-    expect((json.rationale as string[]).filter((r) => r.includes("timeout after 100 ms"))).toHaveLength(2);
-    expect({ decision: json.decision, evidence: json.evidence }).toEqual(demo.expected);
+    const { json } = await post(JSON.stringify(KT_CASE), "?debug=1");
+    expect(Date.now() - t0).toBeLessThan(600);
+    expect(calls).toBe(1); // one provider, one call
+    expect((json.rationale as string[]).join(" ")).toMatch(/groq failed: timeout after 100 ms; rules answer used/);
+    expect({ decision: json.decision, evidence: json.evidence }).toEqual({ decision: "insufficient_info", evidence: ["D1", "D3"] });
   });
 });
 
-describe("model path failures through the route", () => {
-  it("simulated model timeout falls back and stays valid and fast", async () => {
-    vi.stubEnv("GROQ_API_KEY", "test-key");
+/** D5 says "KTs", which only the model reads as backlogs. */
+const KT_CASE = {
+  question: "Does Asha qualify for the Nexa drive?",
+  documents: [
+    { id: "D1", text: "Nexa requires a CGPA of at least 7.0 and zero active backlogs." },
+    { id: "D3", text: "Official record: Asha, CGPA 7.2." },
+    { id: "D5", text: "Exam cell: Asha has 2 KTs pending in semester 5." },
+  ],
+};
+
+describe("model disabled, timing out, or returning 429: always a valid answer", () => {
+  it("model disabled (?extractor=rules)", async () => {
+    vi.stubEnv("GROQ_API_KEY", "g");
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => { calls++; return new Response("{}"); });
+    const { status, json } = await post(JSON.stringify(KT_CASE), "?debug=1&extractor=rules");
+    expect(status).toBe(200);
+    expect(calls).toBe(0);
+    expectValid(json, ["D1", "D3", "D5"]);
+  });
+
+  it("model timing out", async () => {
+    vi.stubEnv("GROQ_API_KEY", "g");
     vi.stubEnv("LLM_TIMEOUT_MS", "50");
     vi.stubGlobal("fetch", (_u: string, init: RequestInit) =>
       new Promise((_r, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })))));
-    const t0 = Date.now();
-    const { status, json } = await post(JSON.stringify(demo.request), "?debug=1");
-    expect(Date.now() - t0).toBeLessThan(2000);
+    const { status, json } = await post(JSON.stringify(KT_CASE), "?debug=1");
     expect(status).toBe(200);
+    expectValid(json, ["D1", "D3", "D5"]);
     expect((json.trace as { extractor: string }).extractor).toBe("rules");
-    expect((json.rationale as string[]).join(" ")).toMatch(/timeout after 50 ms/);
-    expect({ decision: json.decision, evidence: json.evidence }).toEqual(demo.expected);
   });
 
-  it("model returning junk falls back", async () => {
-    vi.stubEnv("GROQ_API_KEY", "test-key");
-    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ choices: [{ message: { content: "{{{not json" } }] })));
-    const { json } = await post(JSON.stringify(demo.request));
-    expect(json).toEqual(demo.expected);
+  it("model returning 429, then the breaker skips the model for the next request", async () => {
+    vi.stubEnv("GROQ_API_KEY", "g");
+    let calls = 0;
+    vi.stubGlobal("fetch", async () => { calls++; return new Response('{"error":{"code":"rate_limit_exceeded"}}', { status: 429 }); });
+    const first = await post(JSON.stringify(KT_CASE), "?debug=1");
+    expect(first.status).toBe(200);
+    expectValid(first.json, ["D1", "D3", "D5"]);
+    expect((first.json.rationale as string[]).join(" ")).toMatch(/HTTP 429 rate limited/);
+    const second = await post(JSON.stringify({ ...KT_CASE, case_id: "other body" }), "?debug=1");
+    expectValid(second.json, ["D1", "D3", "D5"]);
+    expect((second.json.rationale as string[]).join(" ")).toMatch(/circuit open/);
+    expect(calls).toBe(1);
   });
+
+  it("model returning junk", async () => {
+    vi.stubEnv("GROQ_API_KEY", "g");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ choices: [{ message: { content: "{{{not json" } }] })));
+    const { status, json } = await post(JSON.stringify(KT_CASE));
+    expect(status).toBe(200);
+    expectValid(json, ["D1", "D3", "D5"]);
+  });
+});
+
+describe("result cache", () => {
+  it("answers the same body from cache without calling the model again", async () => {
+    vi.stubEnv("PROOFLINE_CACHE", "on");
+    vi.stubEnv("GROQ_API_KEY", "g");
+    let calls = 0;
+    const model = { student: "asha", drive: "nexa", records: [{ id: "D5", kind: "student_fact", drive: null, status: "unspecified", authority: "official", subject: "asha", rules: [], facts: [{ field: "backlogs", value: 2 }], refs: [], date: null }] };
+    vi.stubGlobal("fetch", async () => { calls++; return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(model) } }] })); });
+    const body = JSON.stringify({ ...KT_CASE, case_id: "cache-test" });
+    const a = await post(body, "?debug=1");
+    const b = await post(body, "?debug=1");
+    expect(calls).toBe(1);
+    expect((a.json.trace as { cached: boolean }).cached).toBe(false);
+    expect((b.json.trace as { cached: boolean }).cached).toBe(true);
+    expect({ d: b.json.decision, e: b.json.evidence }).toEqual({ d: "ineligible", e: ["D1", "D5"] });
+    expect({ d: a.json.decision, e: a.json.evidence }).toEqual({ d: b.json.decision, e: b.json.evidence });
+  });
+});
+
+describe("model path through the route", () => {
 
   it("caps evidence at five when a valid proof would need more", async () => {
     vi.stubEnv("GROQ_API_KEY", "test-key");

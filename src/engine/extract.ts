@@ -297,20 +297,23 @@ export function extractRules(parsed: ParsedCase): Extraction {
 }
 
 /* ------------------------------------------------------------------ *
- * Model extractor: a chain of OpenAI-compatible providers (Groq, then Gemini).
- * One call per provider, temperature 0, JSON schema, hard timeout each, and a
- * total deadline. The model only turns text into claims; every claim is
- * sanitised and every number must appear in the record text.
- * Any provider failure -> next provider; all fail -> rule extractor.
+ * Rules first, model only as a helper.
+ *   1. The rule extractor reads every record.
+ *   2. Records it could not fully parse (needsModel) are the only ones sent to a model.
+ *   3. One call to one provider, temperature 0, JSON schema, hard total time limit
+ *      (default 4 s). No retries, no second provider. Any failure -> the rules answer.
+ *   4. After any model failure a circuit breaker skips the model for 60 s.
+ * The model only turns text into claims; every claim is sanitised and every
+ * number must appear in the record text. Code makes the decision.
  * ------------------------------------------------------------------ */
 
 export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 export const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 export const DEFAULT_MODEL = "openai/gpt-oss-120b";
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-export const DEFAULT_TIMEOUT_MS = 9000;
-/** Total time allowed for all model attempts; route maxDuration is 30 s. */
-export const MODEL_DEADLINE_MS = 20000;
+/** Hard limit for the whole model step. Route maxDuration is 30 s. */
+export const DEFAULT_TIMEOUT_MS = 4000;
+export const BREAKER_MS = 60_000;
 
 export interface Provider {
   name: "groq" | "gemini";
@@ -320,11 +323,12 @@ export interface Provider {
 }
 
 export interface ExtractOptions {
+  /** Only the first provider is ever called. */
   providers?: Provider[];
   /** Shorthand for a single Groq provider (kept for tests). */
   apiKey?: string;
   model?: string;
-  /** Per-provider timeout. */
+  /** Hard total time limit for the model step. */
   timeoutMs?: number;
   /** "rules" skips the model entirely. */
   mode?: "auto" | "rules";
@@ -334,16 +338,67 @@ export interface ExtractOptions {
 export function optionsFromEnv(): ExtractOptions {
   const t = Number(process.env.LLM_TIMEOUT_MS);
   const providers: Provider[] = [];
+  // MODEL_API_URL is for testing against a local stub only.
+  const override = process.env.MODEL_API_URL || undefined;
   if (process.env.GROQ_API_KEY)
-    providers.push({ name: "groq", url: GROQ_URL, apiKey: process.env.GROQ_API_KEY, model: process.env.MODEL_NAME || DEFAULT_MODEL });
+    providers.push({ name: "groq", url: override ?? GROQ_URL, apiKey: process.env.GROQ_API_KEY, model: process.env.MODEL_NAME || DEFAULT_MODEL });
   if (process.env.GEMINI_API_KEY)
-    providers.push({ name: "gemini", url: GEMINI_URL, apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL });
+    providers.push({ name: "gemini", url: override ?? GEMINI_URL, apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL });
   return { providers, timeoutMs: Number.isFinite(t) && t > 0 ? t : DEFAULT_TIMEOUT_MS, mode: "auto" };
 }
 
 function providersOf(opts: ExtractOptions): Provider[] {
   if (opts.providers) return opts.providers;
   return opts.apiKey ? [{ name: "groq", url: GROQ_URL, apiKey: opts.apiKey, model: opts.model || DEFAULT_MODEL }] : [];
+}
+
+/* ---------- circuit breaker (per server instance, in memory) ---------- */
+
+let breakerOpenUntil = 0;
+export const breaker = {
+  isOpen: (now = Date.now()) => now < breakerOpenUntil,
+  trip: (now = Date.now()) => {
+    breakerOpenUntil = now + BREAKER_MS;
+  },
+  reset: () => {
+    breakerOpenUntil = 0;
+  },
+  secondsLeft: (now = Date.now()) => Math.max(0, Math.ceil((breakerOpenUntil - now) / 1000)),
+};
+
+/* ---------- which records the rules could not parse ---------- */
+
+const CGPA_TERM = /\b(c\.?g\.?p\.?a|gpa|cpi|grade point)\b/i;
+const BACKLOG_TERM = /\b(backlogs?|arrears?|kts?|atkt|uncleared|re-?appear\w*|supplementar\w*|failed (?:paper|subject|course)s?)\b/i;
+/** A quantified condition the rules have no field for (attendance, percentages, marks, years...). */
+const OTHER_REQ = /\b(\d+(?:\.\d+)?\s*(?:%|percent\b)|attendance|marks|10th|12th|class x|class xii|gap years?|years? of)\b/i;
+const SIGNAL = /\b(eligib\w*|require\w*|criteri\w*|cut-?off|minimum|maximum|at least|at most|no more than|floor|bar|must|need\w*|correct\w*|erratum|revis\w*|replac\w*|supersed\w*|amend\w*|withdrawn|void|cancel\w*)\b/i;
+
+/**
+ * Why a record needs the model, or null when the rules parsed it fully.
+ * Unofficial messages are never sent: they can never be proof.
+ */
+export function needsModel(doc: Doc, rec: ExtractedRecord, student: string | null, drive: string | null): string | null {
+  if (rec.kind === "message") return null;
+  const t = doc.text;
+  const has = (f: string, list: { field: string }[]) => list.some((x) => x.field === f);
+  if (rec.kind === "policy") {
+    if (CGPA_TERM.test(t) && !has("cgpa", rec.rules)) return "policy mentions CGPA but no CGPA rule was parsed";
+    if (BACKLOG_TERM.test(t) && !has("active_backlogs", rec.rules)) return "policy mentions backlogs but no backlog rule was parsed";
+    if (OTHER_REQ.test(t)) return "policy states a requirement the rules have no field for";
+    return null;
+  }
+  if (rec.kind === "student_fact" || rec.kind === "correction") {
+    if (CGPA_TERM.test(t) && !has("cgpa", rec.facts)) return "record mentions CGPA but no value was parsed";
+    if (BACKLOG_TERM.test(t) && !has("active_backlogs", rec.facts)) return "record mentions backlogs but no count was parsed";
+    return null;
+  }
+  // kind "other": the rules found no claim. Send it only if it looks like it carries one.
+  const aboutCase =
+    (student !== null && new RegExp(`\\b${student}\\b`, "i").test(t)) || (drive !== null && new RegExp(`\\b${drive}\\b`, "i").test(t));
+  if (CGPA_TERM.test(t) || BACKLOG_TERM.test(t)) return "mentions CGPA or backlogs but no claim was parsed";
+  if (aboutCase && (SIGNAL.test(t) || OTHER_REQ.test(t) || /\d/.test(t))) return "about this student or drive, but no claim was parsed";
+  return null;
 }
 
 /** Provider-specific request settings. Strict json_schema where the provider supports it. */
@@ -568,37 +623,55 @@ export async function extractWithModel(
     if (!content) throw new ProviderError("empty response");
     // Some models wrap JSON in a code fence even in JSON mode.
     const json = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-    const out = sanitize(JSON.parse(json), parsed, fallback);
+    const parsedJson: unknown = JSON.parse(json);
+    if (!parsedJson || typeof parsedJson !== "object" || !Array.isArray((parsedJson as { records?: unknown }).records))
+      throw new ProviderError("response had no records list");
+    const out = sanitize(parsedJson, parsed, fallback);
     return { ...out, model: `${provider.name}/${provider.model}` };
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Extraction entry point: providers in order, rule extractor if all fail. Never throws. */
+/**
+ * Extraction entry point. Rules first; the model sees only the records the rules
+ * could not parse. Never throws, never retries.
+ */
 export async function extract(parsed: ParsedCase, opts: ExtractOptions = optionsFromEnv()): Promise<Extraction> {
   const rules = extractRules(parsed);
-  const providers = providersOf(opts);
   if (opts.mode === "rules") return { ...rules, notes: ["model skipped: rules requested"] };
-  if (providers.length === 0) return { ...rules, notes: ["model skipped: no model API key configured"] };
-  if (parsed.documents.length === 0) return rules;
 
-  const perCall = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const deadline = Date.now() + MODEL_DEADLINE_MS;
-  const notes: string[] = [];
-  for (const p of providers) {
-    const remaining = deadline - Date.now();
-    if (remaining < 500) {
-      notes.push(`${p.name} skipped: model deadline reached`);
-      continue;
-    }
-    const t = Math.min(perCall, remaining);
-    try {
-      const out = await extractWithModel(parsed, p, t, rules, opts.fetchImpl);
-      return { ...out, notes: [...notes, ...out.notes] };
-    } catch (err) {
-      notes.push(`${p.name} failed: ${describe(err, t)}`);
-    }
+  const pending = parsed.documents
+    .map((d, i) => ({ doc: d, rec: rules.records[i], why: needsModel(d, rules.records[i], rules.student, rules.drive) }))
+    .filter((p) => p.why !== null);
+  if (pending.length === 0) return { ...rules, notes: ["model not needed: the rules parsed every record"] };
+
+  const pendingNote = `rules could not parse ${pending.map((p) => `${p.doc.id} (${p.why})`).join("; ")}`;
+  const provider = providersOf(opts)[0];
+  if (!provider) return { ...rules, notes: [pendingNote, "model skipped: no model API key configured"] };
+  if (breaker.isOpen()) return { ...rules, notes: [pendingNote, `model skipped: circuit open for ${breaker.secondsLeft()} s after a failure`] };
+
+  const subset: ParsedCase = { ...parsed, documents: pending.map((p) => p.doc) };
+  const subsetFallback: Extraction = { ...rules, records: pending.map((p) => p.rec), notes: [] };
+  const limit = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const t0 = Date.now();
+  try {
+    const m = await extractWithModel(subset, provider, limit, subsetFallback, opts.fetchImpl);
+    const byId = new Map(m.records.map((r) => [r.id, r]));
+    return {
+      student: rules.student ?? m.student,
+      drive: rules.drive ?? m.drive,
+      records: rules.records.map((r) => byId.get(r.id) ?? r),
+      source: "rules+model",
+      model: m.model,
+      modelIds: pending.map((p) => p.doc.id),
+      notes: [pendingNote, `sent ${pending.length} of ${parsed.documents.length} records to ${m.model} (${Date.now() - t0} ms)`, ...m.notes],
+    };
+  } catch (err) {
+    breaker.trip();
+    return {
+      ...rules,
+      notes: [pendingNote, `${provider.name} failed: ${describe(err, limit)}; rules answer used; model paused for ${BREAKER_MS / 1000} s`],
+    };
   }
-  return { ...rules, notes: [...notes, "all model providers failed, rule extraction used"] };
 }

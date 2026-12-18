@@ -9,14 +9,7 @@ const mono = IBM_Plex_Mono({ subsets: ["latin"], weight: ["400", "500"], variabl
 export const metadata: Metadata = {
   title: "Proofline",
   description: "Which records prove it? Decides placement eligibility and cites the fewest records that prove the answer.",
-  // Inline icon: an index card on a line. No extra file, no external request.
-  icons: {
-    icon:
-      "data:image/svg+xml," +
-      encodeURIComponent(
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#f2ece0"/><rect x="7" y="6" width="18" height="17" fill="#fbf8f1" stroke="#1b1914" stroke-width="1.5"/><path d="M7 11h18" stroke="#cf3a1d" stroke-width="2"/><path d="M3 26h26" stroke="#1b1914" stroke-width="1.5"/></svg>',
-      ),
-  },
+  // Icon: src/app/icon.svg (Next.js file convention).
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#f2ece0" };

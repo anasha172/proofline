@@ -60,9 +60,12 @@ export interface Extraction {
   /** Lower-case drive name from the question. */
   drive: string | null;
   records: ExtractedRecord[];
-  source: "model" | "rules";
+  /** "rules+model": rules for every record, model output for the ones the rules could not parse. */
+  source: "model" | "rules" | "rules+model";
   /** provider/model that produced a model extraction. */
   model?: string;
+  /** Records whose extraction came from the model. */
+  modelIds?: string[];
   notes: string[];
 }
 
