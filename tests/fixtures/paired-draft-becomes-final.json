@@ -1,0 +1,34 @@
+{
+  "name": "paired-draft-becomes-final",
+  "change": "Policy at 7.5 is final and replaces the 7.0 policy",
+  "request": {
+    "case_id": "C-paired-draft-becomes-final",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa requires a CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Final policy: Nexa requires a CGPA of at least 7.5 and zero active backlogs. This replaces D1."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 7.2."
+      },
+      {
+        "id": "D5",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "ineligible",
+    "evidence": [
+      "D2",
+      "D3"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it. Change here if the judges publish samples."
+}

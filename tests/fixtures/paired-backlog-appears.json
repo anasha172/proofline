@@ -1,0 +1,34 @@
+{
+  "name": "paired-backlog-appears",
+  "change": "Official record shows one active backlog",
+  "request": {
+    "case_id": "C-paired-backlog-appears",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa requires a CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Draft policy: Nexa requires a CGPA of at least 7.5."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 7.2."
+      },
+      {
+        "id": "D5",
+        "text": "Official record: Asha has one active backlog."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "ineligible",
+    "evidence": [
+      "D1",
+      "D5"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it. Change here if the judges publish samples."
+}

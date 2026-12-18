@@ -174,3 +174,108 @@ describe("parser tolerance", () => {
     expect(parseCase(42).warnings.length).toBeGreaterThan(0);
   });
 });
+
+/* ---------------- Phase 3: model extraction with fallback ---------------- */
+import { extract, grounded } from "../src/engine/extract";
+
+const DEMO_MODEL_OUTPUT = {
+  student: "Asha",
+  drive: "Nexa",
+  records: [
+    { id: "D1", kind: "policy", drive: "nexa", status: "unspecified", authority: "official", subject: null, rules: [{ field: "min_cgpa", op: ">=", value: 7 }, { field: "active_backlogs", op: "<=", value: 0 }], facts: [], refs: [], date: null },
+    { id: "D2", kind: "policy", drive: "nexa", status: "draft", authority: "official", subject: null, rules: [{ field: "cgpa", op: ">=", value: 7.5 }], facts: [], refs: [], date: null },
+    { id: "D3", kind: "student_fact", drive: null, status: "unspecified", authority: "official", subject: "asha", rules: [], facts: [{ field: "cgpa", value: 7.2 }], refs: [], date: null },
+    { id: "D5", kind: "student_fact", drive: null, status: "unspecified", authority: "official", subject: "asha", rules: [], facts: [{ field: "backlogs", value: 0 }], refs: [], date: null },
+  ],
+};
+const okFetch = (content: unknown) =>
+  (async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }), { status: 200 })) as unknown as typeof fetch;
+
+async function runWith(request: unknown, opts: Parameters<typeof extract>[1]) {
+  const parsed = parseCase(request);
+  const e = await extract(parsed, opts);
+  const res = resolve(e);
+  const v = decide(e, res);
+  return { ...validateResponse(v, parsed.documents.map((d) => d.id), res.fallbackPolicyId), e };
+}
+
+describe("model extraction", () => {
+  const demo = fixture("demo").request;
+
+  it("uses the model output when it is valid, canonicalising field names", async () => {
+    const out = await runWith(demo, { apiKey: "test", fetchImpl: okFetch(DEMO_MODEL_OUTPUT), timeoutMs: 1000 });
+    expect(out.e.source).toBe("model");
+    expect(out.e.records[0].rules[0].field).toBe("cgpa");
+    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
+  });
+
+  it("sends temperature 0 and a strict json_schema to Groq", async () => {
+    let sent: Record<string, unknown> = {};
+    const spy = (async (_u: string, init: RequestInit) => {
+      sent = JSON.parse(init.body as string);
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(DEMO_MODEL_OUTPUT) } }] }));
+    }) as unknown as typeof fetch;
+    await runWith(demo, { apiKey: "test", model: "openai/gpt-oss-120b", fetchImpl: spy, timeoutMs: 1000 });
+    expect(sent.temperature).toBe(0);
+    expect((sent.response_format as { type: string }).type).toBe("json_schema");
+  });
+
+  it("drops a number the record text does not contain", async () => {
+    const bad = structuredClone(DEMO_MODEL_OUTPUT);
+    bad.records[2].facts = [{ field: "cgpa", value: 9.9 }];
+    const out = await runWith(demo, { apiKey: "test", fetchImpl: okFetch(bad), timeoutMs: 1000 });
+    expect(out.e.notes.join(" ")).toMatch(/dropped cgpa=9.9/);
+    expect(out.decision).toBe("insufficient_info");
+  });
+
+  it("fills a record the model skipped from the rule extractor", async () => {
+    const partial = { ...DEMO_MODEL_OUTPUT, records: DEMO_MODEL_OUTPUT.records.filter((r) => r.id !== "D5") };
+    const out = await runWith(demo, { apiKey: "test", fetchImpl: okFetch(partial), timeoutMs: 1000 });
+    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
+  });
+
+  it.each([
+    ["HTTP 500", (async () => new Response("boom", { status: 500 })) as unknown as typeof fetch, /HTTP 500/],
+    ["non-JSON content", okFetch("not an object") , /./],
+    ["thrown network error", (async () => { throw new Error("ECONNRESET"); }) as unknown as typeof fetch, /ECONNRESET/],
+  ])("falls back to rules on %s", async (_n, f, note) => {
+    const out = await runWith(demo, { apiKey: "test", fetchImpl: f, timeoutMs: 1000 });
+    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
+    expect(out.e.notes.join(" ")).toMatch(note);
+  });
+
+  it("falls back to rules on a timeout", async () => {
+    const slow = ((_u: string, init: RequestInit) =>
+      new Promise((_r, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }))))) as unknown as typeof fetch;
+    const t0 = Date.now();
+    const out = await runWith(demo, { apiKey: "test", fetchImpl: slow, timeoutMs: 50 });
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(out.e.source).toBe("rules");
+    expect(out.e.notes[0]).toMatch(/timeout after 50 ms/);
+    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
+  });
+
+  it("uses rules with no API key, and never calls fetch", async () => {
+    let called = false;
+    const f = (async () => { called = true; return new Response("{}"); }) as unknown as typeof fetch;
+    const out = await runWith(demo, { apiKey: undefined, fetchImpl: f });
+    expect(called).toBe(false);
+    expect(out.e.notes[0]).toMatch(/no GROQ_API_KEY/);
+    expect(out.decision).toBe("eligible");
+  });
+
+  it("grounding accepts number words and zero phrases", () => {
+    expect(grounded("Asha has one active backlog.", 1)).toBe(true);
+    expect(grounded("Asha has no active backlogs.", 0)).toBe(true);
+    expect(grounded("CGPA 7.20 on record", 7.2)).toBe(true);
+    expect(grounded("CGPA 7.2", 7.5)).toBe(false);
+  });
+});
+
+describe("Phase 3 paired cases (rules path)", () => {
+  it.each(["paired-cgpa-drops", "paired-backlog-appears", "paired-draft-becomes-final"])("%s", (name) => {
+    const f = fixture(name);
+    const out = runRules(f.request);
+    expect({ decision: out.decision, evidence: out.evidence }).toEqual(f.expected);
+  });
+});

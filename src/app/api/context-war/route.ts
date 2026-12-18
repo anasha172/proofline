@@ -1,5 +1,5 @@
 import { parseCase } from "../../../engine/parse";
-import { extract } from "../../../engine/extract";
+import { extract, optionsFromEnv } from "../../../engine/extract";
 import { resolve } from "../../../engine/resolve";
 import { decide } from "../../../engine/decide";
 import { validateResponse } from "../../../engine/validate";
@@ -20,10 +20,16 @@ const HEADERS = {
  */
 export async function POST(request: Request): Promise<Response> {
   let debug = false;
+  const opts = optionsFromEnv();
   try {
-    debug = new URL(request.url).searchParams.get("debug") === "1";
+    const q = new URL(request.url).searchParams;
+    debug = q.get("debug") === "1";
+    // Test switches. They can only make the request use the rule extractor sooner, never change a rule.
+    if (q.get("extractor") === "rules") opts.mode = "rules";
+    const t = Number(q.get("llm_timeout_ms"));
+    if (Number.isFinite(t) && t > 0) opts.timeoutMs = Math.min(t, opts.timeoutMs ?? t);
   } catch {
-    /* relative URL in tests: no debug */
+    /* relative URL in tests: defaults */
   }
 
   let parsed: ParsedCase = { caseId: "", question: "", documents: [], warnings: [] };
@@ -31,18 +37,19 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const raw = await request.text();
     parsed = parseCase(raw);
-    const ex = await extract(parsed);
+    const ex = await extract(parsed, opts);
     const res = resolve(ex);
     const verdict = decide(ex, res);
     const safe = validateResponse(verdict, parsed.documents.map((d) => d.id), res.fallbackPolicyId);
     body = safe;
     if (debug) {
-      body.rationale = [...parsed.warnings.map((w) => `input: ${w}`), ...verdict.rationale];
+      body.rationale = [...parsed.warnings.map((w) => `input: ${w}`), ...ex.notes.map((n) => `extract: ${n}`), ...verdict.rationale];
       body.trace = {
         case_id: parsed.caseId,
         student: ex.student,
         drive: ex.drive,
         extractor: ex.source,
+        model: ex.source === "model" ? opts.model : null,
         records: ex.records,
         checks: verdict.checks,
         set_aside: res.setAside,

@@ -62,7 +62,7 @@ export function decide(ex: Extraction, res: Resolution): Verdict {
 
   for (const c of checks) rationale.push(c.detail);
   for (const s of res.setAside) rationale.push(`${s.id} set aside: ${s.reason}`);
-  if (ex.source === "rules") rationale.push("Facts extracted by the rule-based extractor.");
+  rationale.push(ex.source === "model" ? "Facts extracted by the model; decision made by code." : "Facts extracted by the rule-based extractor.");
 
   const order = new Map(ex.records.map((r) => [r.id, r.index]));
   const evidence = selectEvidence(decision, checks, res, order);
