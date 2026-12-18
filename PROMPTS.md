@@ -1,0 +1,77 @@
+# PROMPTS.md: how Proofline was built
+
+Tool: Claude Code (model: Claude Opus 5.5). Human role: product decisions, review, testing.
+
+Entries are appended as work happens, newest at the bottom. Failures stay in. Secrets and personal details are redacted.
+
+## 1. 2026-12-18, 21:04 to 21:09 AST: Phase 0, setup
+
+**Prompt**
+> Read context-war-agent/PRD.md in full before doing anything. If it isn't at that path, find PRD.md inside the context-war-agent directory. It is the spec for "Proofline", my entry for the Context War problem in a 48-hour hackathon. Build exactly what it describes. Where the PRD flags an open question, take its stated default and note the choice in PROMPTS.md.
+>
+> HOW TO WORK: PHASES
+> Work through the PRD's "Build phases and checkpoints" section, Phase 0 to Phase 7, one phase at a time.
+> - Before each phase, restate its goal and gate in two lines.
+> - Run every gate command and show the real output. Never say "should work". A gate you cannot run is BLOCKED, not PASS.
+> - At the end of each phase: commit, tag phase-N-pass only on a pass, add a PROMPTS.md entry, send the report in the PRD's report format, then STOP and wait for me to say "go".
+> - On a FAIL, name the failed gate, quote the error, give the likely cause and a proposed fix. Do not start the next phase.
+> - For phases over 3 hours, send a short progress note at the halfway point. If a phase runs 50% over its planned time, tell me and propose what to cut.
+> Start with Phase 0 now.
+>
+> GIT: COMMIT AS ME
+> - Use my existing git identity. Never override the author. If user.name or user.email is not set, stop and ask me.
+> - Add no Co-Authored-By trailer and no "Generated with" footer, in commits or pull requests.
+> - After the first commit, show me `git log --format='%an <%ae>%n%b---'`.
+> - Do not push until I say "push". When I do, verify authorship first, then push.
+>
+> DELIVERABLES (the full list in the PRD, nothing missing, nothing extra)
+> - Root files: README.md, PROMPTS.md, LICENSE, .gitignore (ignoring .env*, node_modules, .next), .env.example, package.json, tsconfig.json
+> - docs/: PRD.md (copy), DECISION_LOGIC.md, SUBMISSION.md
+> - src/app/api/context-war/route.ts, plus src/app/page.tsx (tester page)
+> - src/engine/: parse.ts, extract.ts, resolve.ts, decide.ts, evidence.ts, validate.ts, and src/types.ts
+> - tests/: fixtures/ (demo, nine paired cases, adversarial cases), engine.test.ts, api.test.ts
+> - scripts/: score.ts (40 + 120 × matches ÷ (submitted + expected)), smoke.sh
+> - A public repo named proofline, a Vercel production deploy, a named commit SHA, and a tag
+>
+> PROMPTS.md
+> - Log as you go, never at the end. Each entry has the date and time, my prompt verbatim, what you produced, how it was tested, and what failed and was revised.
+> - Keep the failures. Redact secrets. Write only what actually happened.
+>
+> TESTER PAGE DESIGN (Phase 5, only after the API gates pass)
+> Follow the PRD's "Tester page design" section. It must not look AI-generated.
+> - Concept: "the proof line". The 30 records sit as index cards on a horizontal line, and the cited ones are pulled onto it.
+> - Warm paper background, near-black ink, hairline rules, one vermilion signal colour for cited evidence and the final stamp only.
+> - No gradients, glassmorphism, glow, purple, emoji, stock art, or centred hero blob.
+> - Serif for text, mono for IDs. Two self-hosted fonts. Dry, precise copy with no buzzwords.
+> - Motion after Run, about 3 seconds and skippable: cards deal onto the line, a scan line sweeps, drafts get an ink strike, the cited cards rise with an SVG thread drawn between them, the decision stamps in with a slight tilt, and the evidence counter ticks up.
+> - Use CSS, SVG and the Web Animations API only. Respect prefers-reduced-motion. Make it responsive and keyboard accessible.
+> - The page only calls the same endpoint and animates the result. It must never change the API result, and if time runs short, cut the animation first.
+>
+> SECURITY AND LIMITS
+> - Never put API keys in the repo. Use environment variables only.
+> - The endpoint always returns HTTP 200 with a valid decision and one to five distinct IDs that exist in the packet.
+
+**Follow-up (git identity was unset, so Claude stopped and asked)**
+> anasha172
+
+Claude then asked three multiple-choice questions. Answers: set the identity in this repo only, with name `anasha172` and the GitHub no-reply address (redacted here); rename the empty `Context-War-Agent` GitHub repo to `proofline`; add the attribution keys to `~/.claude/settings.json`.
+
+**What Claude produced**
+- Repo-local git identity. GitHub repo renamed to `anasha172/proofline` (public, still empty, nothing pushed) and `origin` updated. `~/.claude/settings.json` gained `"attribution": {"commit": "", "pr": ""}` and `"includeCoAuthoredBy": false`.
+- Next.js 16.5.3 TypeScript App Router scaffold from `create-next-app`, generated in a scratch folder and copied in without the template README, the `public/` SVGs, the favicon or the CSS module.
+- `.gitignore`, `.env.example` (names only), MIT `LICENSE`, stub `README.md`, this file, placeholder `src/app/page.tsx` and `layout.tsx`, and `tests/fixtures/demo.json`. `PRD.md` moved to `docs/PRD.md`.
+
+**How it was tested**
+- `git config user.name` / `user.email` showed the new identity.
+- `git check-ignore -v .env .env.local` matched `.gitignore:2:.env*`; `git check-ignore .env.example` exited 1 (not ignored).
+- `npx next dev -p 3123`, then `curl http://localhost:3123/` returned HTTP 200 with `<h1>Proofline</h1>`.
+
+**What was wrong and what changed**
+- The first `create-next-app` run failed because the scratch folder did not exist yet (`cd: ... No such file or directory`). Fixed by creating it first.
+- The scaffold's `.gitignore` has a bare `.env*` rule, which would also have ignored `.env.example`. Added `!.env.example`.
+- On its first run `next dev` wrote an `AGENTS.md` into the repo root (Next.js 16 does this by default). That file is not a deliverable. First attempt: add it to `.gitignore`. Replaced with the opt-out that Next.js prints itself (`agentRules: false` and `experimental.agentUpgrade: false` in `next.config.ts`). After a rerun the page still served 200 and no `AGENTS.md` was created.
+- The scaffold's `next.config.ts` turned on `cacheComponents` and `partialPrefetching`. Removed them, because the app needs neither.
+
+**Decisions taken without asking**
+- The demo fixture uses the four records printed in the PRD (D1, D2, D3, D5). The full 30-record demo packet is not in the PRD.
+- The tester-page fonts (Fraunces, IBM Plex Mono through `next/font`) wait until Phase 5. For now the placeholder page uses a system serif.

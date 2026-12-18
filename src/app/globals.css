@@ -1,0 +1,16 @@
+:root {
+  --paper: #f4efe4;
+  --ink: #1a1814;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Georgia, "Times New Roman", serif;
+}
