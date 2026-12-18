@@ -61,6 +61,8 @@ export interface Extraction {
   drive: string | null;
   records: ExtractedRecord[];
   source: "model" | "rules";
+  /** provider/model that produced a model extraction. */
+  model?: string;
   notes: string[];
 }
 

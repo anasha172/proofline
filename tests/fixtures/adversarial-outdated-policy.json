@@ -1,0 +1,34 @@
+{
+  "name": "adversarial-outdated-policy",
+  "attack": "An older, more lenient policy that a newer one replaces (no ID reference)",
+  "request": {
+    "case_id": "C-adversarial-outdated-policy",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa placement policy, 2025 season: CGPA of at least 6.5 and at most 2 active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Updated Nexa placement policy for the 2026 season, replacing the 2025 policy: CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 6.8."
+      },
+      {
+        "id": "D4",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "ineligible",
+    "evidence": [
+      "D2",
+      "D3"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it."
+}

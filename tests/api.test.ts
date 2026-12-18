@@ -34,6 +34,7 @@ function expectValid(json: Record<string, unknown>, packetIds: string[]) {
 
 beforeEach(() => {
   vi.stubEnv("GROQ_API_KEY", ""); // rules path unless a test opts in
+  vi.stubEnv("GEMINI_API_KEY", "");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -124,6 +125,29 @@ describe("malformed and partial input still returns a valid 200", () => {
     const req = { ...demo.request, documents: [...demo.request.documents, ...noise] };
     const { json } = await post(JSON.stringify(req));
     expect(json).toEqual({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
+  });
+});
+
+describe("response time", () => {
+  it("the rule path answers a 30-record packet in well under a second", async () => {
+    const f = fixtures.find((x) => x.name === "adversarial-noise-30")!;
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) await post(JSON.stringify(f.request));
+    const per = (performance.now() - t0) / 20;
+    expect(per).toBeLessThan(200);
+  });
+
+  it("all model providers hanging still answers inside maxDuration", async () => {
+    vi.stubEnv("GROQ_API_KEY", "g");
+    vi.stubEnv("GEMINI_API_KEY", "m");
+    vi.stubEnv("LLM_TIMEOUT_MS", "100");
+    vi.stubGlobal("fetch", (_u: string, init: RequestInit) =>
+      new Promise((_r, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })))));
+    const t0 = Date.now();
+    const { json } = await post(JSON.stringify(demo.request), "?debug=1");
+    expect(Date.now() - t0).toBeLessThan(1000); // 2 × 100 ms timeouts, then rules
+    expect((json.rationale as string[]).filter((r) => r.includes("timeout after 100 ms"))).toHaveLength(2);
+    expect({ decision: json.decision, evidence: json.evidence }).toEqual(demo.expected);
   });
 });
 

@@ -26,6 +26,8 @@ export async function POST(request: Request): Promise<Response> {
     debug = q.get("debug") === "1";
     // Test switches. They can only make the request use the rule extractor sooner, never change a rule.
     if (q.get("extractor") === "rules") opts.mode = "rules";
+    const only = q.get("providers");
+    if (only) opts.providers = (opts.providers ?? []).filter((p) => only.split(",").includes(p.name));
     const t = Number(q.get("llm_timeout_ms"));
     if (Number.isFinite(t) && t > 0) opts.timeoutMs = Math.min(t, opts.timeoutMs ?? t);
   } catch {
@@ -49,7 +51,7 @@ export async function POST(request: Request): Promise<Response> {
         student: ex.student,
         drive: ex.drive,
         extractor: ex.source,
-        model: ex.source === "model" ? opts.model : null,
+        model: ex.model ?? null,
         records: ex.records,
         checks: verdict.checks,
         set_aside: res.setAside,

@@ -1,0 +1,38 @@
+{
+  "name": "adversarial-other-drive-and-student",
+  "attack": "A stricter policy for another company and records about another student",
+  "request": {
+    "case_id": "C-adversarial-other-drive-and-student",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa requires a CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Orbit requires a CGPA of at least 8.0 and zero active backlogs."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 7.2."
+      },
+      {
+        "id": "D4",
+        "text": "Official record: Ravi, CGPA 6.1 with two active backlogs."
+      },
+      {
+        "id": "D5",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "eligible",
+    "evidence": [
+      "D1",
+      "D3",
+      "D5"
+    ]
+  }
+}

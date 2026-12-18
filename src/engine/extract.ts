@@ -35,7 +35,7 @@ const UNOFFICIAL =
 const OFFICIAL =
   /\b(official|registrar|placement (?:cell|office)|training and placement|tpo|exam(?:ination)? cell|controller of exam|records office|transcript|marksheet|university record|academic record|dean|verified)\b/i;
 const POLICY_MARK =
-  /\b(requires?|required|requirements?|must|minimum|min\.?|at least|eligib\w*|criteri\w*|cut-?off|threshold|qualif\w*|policy|rule|no more than|not more than|at most|maximum|allowed|permitted|mandatory|needed|need)\b/i;
+  /\b(requires?|required|requirements?|must|minimum|min\.?|at least|eligib\w*|criteri\w*|cut-?off|threshold|floor|qualif\w*|policy|rule|no more than|not more than|at most|maximum|allowed|permitted|mandatory|needed|need)\b/i;
 const CORRECTION_MARK =
   /\b(correct(?:ion|ed|s)?|erratum|errata|amend(?:ed|ment|s)?|revis(?:ed|ion)|updated?|supersed\w*|replac\w*|rectif\w*|re-?issued|should read|now reads)\b/i;
 const DRAFT_MARK = /\b(draft|proposed|tentative|provisional|under review|not yet approved|for discussion|not final)\b/i;
@@ -86,6 +86,8 @@ export function questionTargets(question: string): { student: string | null; dri
       /\b(?:for|in|at|into|by|with)\s+(?:the\s+)?([A-Z][\w&.-]*(?:\s+[A-Z][\w&.-]*){0,2})\s+(?:campus\s+)?(?:drive|placement|recruitment|hiring|interview|role|internship|job|offer|process|program)/,
     ) ??
     question.match(/\b([A-Z][\w&.-]*)'s\s+(?:campus\s+)?(?:drive|placement|recruitment|hiring|criteria|eligibility)/) ??
+    // "sit the Nexa campus drive", "Nexa placement": a capitalised name right before the drive word
+    question.match(/\b([A-Z][\w&.-]*)\s+(?:campus\s+)?(?:drive|placement|recruitment|hiring|interview|internship)\b/) ??
     question.match(/\b(?:for|at|by|with)\s+(?:the\s+)?([A-Z][\w&.-]*)/);
   if (d) {
     const name = d[1].trim();
@@ -126,14 +128,14 @@ function policyRules(text: string): Rule[] {
 
   // Active backlogs ceiling
   const bl = t.match(
-    new RegExp(`(?:no more than|not more than|at most|maximum of|max(?:imum)?\\.?|up to|upto|≤|<=)\\s*${NUM}\\s+(?:active\\s+|pending\\s+|current\\s+|outstanding\\s+|live\\s+)?backlogs?`),
+    new RegExp(`(?:no more than|not more than|at most|maximum of|max(?:imum)?\\.?|up to|upto|≤|<=)\\s*${NUM}\\s+(?:active\\s+|pending\\s+|current\\s+|outstanding\\s+|live\\s+|uncleared\\s+)?(?:backlogs?|arrears?)`),
   );
   if (bl) rules.push({ field: "active_backlogs", op: "<=", value: toNum(bl[1]) });
   else if (
-    /\b(?:zero|no|nil|0)\s+(?:active\s+|pending\s+|current\s+|outstanding\s+|live\s+)?backlogs?\b/.test(t) ||
-    /\b(?:not have|without|free of|must not have|cannot have|should not have)\s+(?:any\s+)?(?:active\s+|pending\s+|current\s+|outstanding\s+)?backlogs?\b/.test(t) ||
-    /\bbacklogs?\s*(?:must|should)\s+be\s+(?:zero|nil|none|0)\b/.test(t) ||
-    /\bbacklog[- ]free\b/.test(t)
+    /\b(?:zero|no|nil|0)\s+(?:active\s+|pending\s+|current\s+|outstanding\s+|live\s+|uncleared\s+)?(?:backlogs?|arrears?)\b/.test(t) ||
+    /\b(?:(?:not|never|cannot|must not|should not)\s+(?:have|carry|hold)|without|free of)\s+(?:any\s+)?(?:active\s+|pending\s+|current\s+|outstanding\s+|uncleared\s+)?(?:backlogs?|arrears?)\b/.test(t) ||
+    /\b(?:backlogs?|arrears?)\s*(?:must|should)\s+be\s+(?:zero|nil|none|0)\b/.test(t) ||
+    /\b(?:backlog|arrear)[- ]free\b/.test(t)
   )
     rules.push({ field: "active_backlogs", op: "<=", value: 0 });
 
@@ -166,11 +168,11 @@ function studentFacts(text: string): Fact[] {
   if (chosen) facts.push({ field: "cgpa", value: chosen.v });
 
   // Active backlogs count
-  const cleared = /\b(?:cleared|passed|resolved)\s+(?:all\s+)?(?:(?:his|her|their|the)\s+)?(?:active\s+)?backlogs?\b|\ball\s+backlogs?\s+(?:have been\s+|were\s+|are\s+)?cleared\b|\bbacklog[- ]free\b/;
+  const cleared = /\b(?:cleared|passed|resolved)\s+(?:all\s+)?(?:(?:his|her|their|the)\s+)?(?:active\s+)?(?:backlogs?|arrears?)\b|\ball\s+(?:backlogs?|arrears?)\s+(?:have been\s+|were\s+|are\s+)?cleared\b|\b(?:backlog|arrear)[- ]free\b/;
   let bl: number | null = null;
   const blCandidates: { n: number; stale: boolean }[] = [];
   for (const m of t.matchAll(
-    new RegExp(`\\b${NUM}\\s+(?:active\\s+|pending\\s+|current\\s+|outstanding\\s+|live\\s+|open\\s+|uncleared\\s+)?backlogs?\\b`, "g"),
+    new RegExp(`\\b${NUM}\\s+(?:active\\s+|pending\\s+|current\\s+|outstanding\\s+|live\\s+|open\\s+|uncleared\\s+)?(?:backlogs?|arrears?)\\b`, "g"),
   )) {
     const before = t.slice(Math.max(0, (m.index ?? 0) - 25), m.index ?? 0);
     const after = t.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 20);
@@ -178,7 +180,7 @@ function studentFacts(text: string): Fact[] {
     blCandidates.push({ n: toNum(m[1]), stale: isStaleNumber(t, m.index ?? 0) || /\b(not|never)\s*$/.test(before) });
   }
   for (const m of t.matchAll(
-    new RegExp(`\\b(?:active\\s+)?backlogs?\\s*(?:count)?\\s*(?:is|are|of|stands at|:|=|now|to)\\s*${NUM}\\b`, "g"),
+    new RegExp(`\\b(?:active\\s+)?(?:backlogs?|arrears?)\\s*(?:count)?\\s*(?:is|are|of|stands at|:|=|now|to)\\s*${NUM}\\b`, "g"),
   )) {
     blCandidates.push({ n: toNum(m[1]), stale: isStaleNumber(t, m.index ?? 0) });
   }
@@ -295,21 +297,34 @@ export function extractRules(parsed: ParsedCase): Extraction {
 }
 
 /* ------------------------------------------------------------------ *
- * Model extractor (Groq, OpenAI-compatible chat completions).
- * One call per case, temperature 0, strict JSON schema, hard timeout.
- * The model only turns text into claims; every claim is sanitised and
- * every number must appear in the record text. Any failure -> rules.
+ * Model extractor: a chain of OpenAI-compatible providers (Groq, then Gemini).
+ * One call per provider, temperature 0, JSON schema, hard timeout each, and a
+ * total deadline. The model only turns text into claims; every claim is
+ * sanitised and every number must appear in the record text.
+ * Any provider failure -> next provider; all fail -> rule extractor.
  * ------------------------------------------------------------------ */
 
 export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+export const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 export const DEFAULT_MODEL = "openai/gpt-oss-120b";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const DEFAULT_TIMEOUT_MS = 9000;
-/** Groq models with strict json_schema (constrained decoding). Others get json_object mode. */
-const STRICT_MODELS = new Set(["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+/** Total time allowed for all model attempts; route maxDuration is 30 s. */
+export const MODEL_DEADLINE_MS = 20000;
+
+export interface Provider {
+  name: "groq" | "gemini";
+  url: string;
+  apiKey: string;
+  model: string;
+}
 
 export interface ExtractOptions {
+  providers?: Provider[];
+  /** Shorthand for a single Groq provider (kept for tests). */
   apiKey?: string;
   model?: string;
+  /** Per-provider timeout. */
   timeoutMs?: number;
   /** "rules" skips the model entirely. */
   mode?: "auto" | "rules";
@@ -318,12 +333,43 @@ export interface ExtractOptions {
 
 export function optionsFromEnv(): ExtractOptions {
   const t = Number(process.env.LLM_TIMEOUT_MS);
+  const providers: Provider[] = [];
+  if (process.env.GROQ_API_KEY)
+    providers.push({ name: "groq", url: GROQ_URL, apiKey: process.env.GROQ_API_KEY, model: process.env.MODEL_NAME || DEFAULT_MODEL });
+  if (process.env.GEMINI_API_KEY)
+    providers.push({ name: "gemini", url: GEMINI_URL, apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL });
+  return { providers, timeoutMs: Number.isFinite(t) && t > 0 ? t : DEFAULT_TIMEOUT_MS, mode: "auto" };
+}
+
+function providersOf(opts: ExtractOptions): Provider[] {
+  if (opts.providers) return opts.providers;
+  return opts.apiKey ? [{ name: "groq", url: GROQ_URL, apiKey: opts.apiKey, model: opts.model || DEFAULT_MODEL }] : [];
+}
+
+/** Provider-specific request settings. Strict json_schema where the provider supports it. */
+function requestBody(p: Provider, messages: { role: string; content: string }[]) {
+  const schemaFormat = { type: "json_schema", json_schema: { name: "extraction", strict: true, schema: EXTRACTION_SCHEMA } };
+  if (p.name === "gemini") {
+    return { model: p.model, temperature: 0, reasoning_effort: "low", response_format: schemaFormat, messages };
+  }
+  const strict = p.model === "openai/gpt-oss-120b" || p.model === "openai/gpt-oss-20b";
   return {
-    apiKey: process.env.GROQ_API_KEY || undefined,
-    model: process.env.MODEL_NAME || DEFAULT_MODEL,
-    timeoutMs: Number.isFinite(t) && t > 0 ? t : DEFAULT_TIMEOUT_MS,
-    mode: "auto",
+    model: p.model,
+    temperature: 0,
+    max_completion_tokens: 8192,
+    ...(p.model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}),
+    response_format: strict ? schemaFormat : { type: "json_object" },
+    messages,
   };
+}
+
+/** Short, safe description of a provider failure. Never echoes the provider's error body. */
+class ProviderError extends Error {}
+function describe(err: unknown, timeoutMs: number): string {
+  if (err instanceof ProviderError) return err.message;
+  if (err instanceof Error && err.name === "AbortError") return `timeout after ${timeoutMs} ms`;
+  if (err instanceof SyntaxError) return "response was not valid JSON";
+  return err instanceof Error ? err.message.slice(0, 80) : "unknown error";
 }
 
 const nullable = (type: string) => ({ type: [type, "null"] });
@@ -387,6 +433,7 @@ For each record:
 - subject: lower-case first name of the student the record is about, or null.
 - rules (policies only): requirements as {field, op, value}. Use field "cgpa" with op ">=" for a minimum CGPA,
   and field "active_backlogs" with op "<=" for a backlog limit ("zero/no active backlogs" -> value 0).
+  Backlogs are also called arrears, KTs or uncleared papers: use "active_backlogs" for all of them.
   Other numeric requirements: a short snake_case field name, e.g. "attendance_percent".
 - facts (student facts, corrections, messages): the CURRENT value as {field, value}, same field names.
   For a correction use the new value, never the old one. "no active backlogs" -> active_backlogs 0.
@@ -398,7 +445,8 @@ const FIELD_ALIASES: Record<string, string> = {
   cgpa: "cgpa", gpa: "cgpa", min_cgpa: "cgpa", minimum_cgpa: "cgpa", cgpa_min: "cgpa", cumulative_gpa: "cgpa", cpi: "cgpa",
   active_backlogs: "active_backlogs", backlogs: "active_backlogs", backlog: "active_backlogs", backlog_count: "active_backlogs",
   max_backlogs: "active_backlogs", max_active_backlogs: "active_backlogs", active_backlog_count: "active_backlogs",
-  active_backlog: "active_backlogs", current_backlogs: "active_backlogs",
+  active_backlog: "active_backlogs", current_backlogs: "active_backlogs", arrears: "active_backlogs", active_arrears: "active_backlogs",
+  arrear_count: "active_backlogs", uncleared_arrears: "active_backlogs", max_arrears: "active_backlogs",
 };
 const canonField = (f: string) => {
   const k = f.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
@@ -414,7 +462,7 @@ export function grounded(text: string, value: number): boolean {
   for (const m of text.matchAll(/\d+(?:\.\d+)?/g)) if (Number(m[0]) === value) return true;
   const words = Object.entries(NUM_WORDS).filter(([w, n]) => n === value && w.length > 2 && w !== "none");
   if (words.some(([w]) => new RegExp(`\\b${w}\\b`, "i").test(text))) return true;
-  if (value === 1 && /\b(a|an|single)\s+(?:\w+\s+)?backlog\b/i.test(text)) return true;
+  if (value === 1 && /\b(a|an|single)\s+(?:\w+\s+)?(?:backlog|arrear)\b/i.test(text)) return true;
   return false;
 }
 
@@ -478,54 +526,67 @@ function sanitize(raw: unknown, parsed: ParsedCase, fallback: Extraction): Extra
   };
 }
 
-export async function extractWithModel(parsed: ParsedCase, opts: ExtractOptions, fallback: Extraction): Promise<Extraction> {
-  const model = opts.model || DEFAULT_MODEL;
-  const doFetch = opts.fetchImpl ?? fetch;
+export async function extractWithModel(
+  parsed: ParsedCase,
+  provider: Provider,
+  timeoutMs: number,
+  fallback: Extraction,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Extraction> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const user = JSON.stringify({
     question: parsed.question,
     records: parsed.documents.map((d) => ({ id: d.id, text: d.text, ...(Object.keys(d.hints).length ? { hints: d.hints } : {}) })),
   });
+  const messages = [
+    { role: "system", content: SYSTEM_PROMPT },
+    { role: "user", content: user },
+  ];
   try {
-    const res = await doFetch(GROQ_URL, {
+    const res = await fetchImpl(provider.url, {
       method: "POST",
       signal: ctrl.signal,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        max_completion_tokens: 8192,
-        ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}),
-        response_format: STRICT_MODELS.has(model)
-          ? { type: "json_schema", json_schema: { name: "extraction", strict: true, schema: EXTRACTION_SCHEMA } }
-          : { type: "json_object" },
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: user },
-        ],
-      }),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${provider.apiKey}` },
+      body: JSON.stringify(requestBody(provider, messages)),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw new ProviderError(`HTTP ${res.status}${res.status === 429 ? " rate limited" : ""}`);
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     const content = data.choices?.[0]?.message?.content;
-    if (!content) throw new Error("empty model response");
-    return sanitize(JSON.parse(content), parsed, fallback);
+    if (!content) throw new ProviderError("empty response");
+    // Some models wrap JSON in a code fence even in JSON mode.
+    const json = content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const out = sanitize(JSON.parse(json), parsed, fallback);
+    return { ...out, model: `${provider.name}/${provider.model}` };
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Extraction entry point: model first, rule extractor on any failure. Never throws. */
+/** Extraction entry point: providers in order, rule extractor if all fail. Never throws. */
 export async function extract(parsed: ParsedCase, opts: ExtractOptions = optionsFromEnv()): Promise<Extraction> {
   const rules = extractRules(parsed);
+  const providers = providersOf(opts);
   if (opts.mode === "rules") return { ...rules, notes: ["model skipped: rules requested"] };
-  if (!opts.apiKey) return { ...rules, notes: ["model skipped: no GROQ_API_KEY"] };
+  if (providers.length === 0) return { ...rules, notes: ["model skipped: no model API key configured"] };
   if (parsed.documents.length === 0) return rules;
-  try {
-    return await extractWithModel(parsed, opts, rules);
-  } catch (err) {
-    const msg = err instanceof Error ? (err.name === "AbortError" ? `timeout after ${opts.timeoutMs} ms` : err.message) : String(err);
-    return { ...rules, notes: [`model failed, rule extraction used: ${msg}`] };
+
+  const perCall = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + MODEL_DEADLINE_MS;
+  const notes: string[] = [];
+  for (const p of providers) {
+    const remaining = deadline - Date.now();
+    if (remaining < 500) {
+      notes.push(`${p.name} skipped: model deadline reached`);
+      continue;
+    }
+    const t = Math.min(perCall, remaining);
+    try {
+      const out = await extractWithModel(parsed, p, t, rules, opts.fetchImpl);
+      return { ...out, notes: [...notes, ...out.notes] };
+    } catch (err) {
+      notes.push(`${p.name} failed: ${describe(err, t)}`);
+    }
   }
+  return { ...rules, notes: [...notes, "all model providers failed, rule extraction used"] };
 }

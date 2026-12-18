@@ -1,0 +1,38 @@
+{
+  "name": "adversarial-paraphrase-arrears",
+  "attack": "Unfamiliar wording: arrears for backlogs, no 'for' in the question",
+  "request": {
+    "case_id": "C-adversarial-paraphrase-arrears",
+    "question": "Is Asha eligible to sit the Nexa campus drive?",
+    "documents": [
+      {
+        "id": "R1",
+        "text": "Placement cell circular: candidates for Nexa need a cumulative GPA no lower than 7 and must not carry any uncleared arrears."
+      },
+      {
+        "id": "R2",
+        "text": "Proposed revision under discussion: Nexa may raise the GPA floor to 7.5."
+      },
+      {
+        "id": "R3",
+        "text": "Registrar extract for Asha Rao: cumulative grade point average stands at 7.2."
+      },
+      {
+        "id": "R4",
+        "text": "Exam cell confirms Asha Rao currently has one arrear pending in Thermodynamics."
+      },
+      {
+        "id": "R5",
+        "text": "WhatsApp from a classmate: Asha told me she cleared everything last week."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "ineligible",
+    "evidence": [
+      "R1",
+      "R4"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it."
+}

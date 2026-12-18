@@ -1,0 +1,34 @@
+{
+  "name": "adversarial-misleading-forward",
+  "attack": "A forwarded message claims the cutoff was lowered",
+  "request": {
+    "case_id": "C-adversarial-misleading-forward",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa requires a CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Forwarded on WhatsApp: Nexa has lowered the CGPA cutoff to 6.5 this year, everyone can apply."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 6.8."
+      },
+      {
+        "id": "D4",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "ineligible",
+    "evidence": [
+      "D1",
+      "D3"
+    ]
+  },
+  "evidence_assumption": "Expected evidence for ineligible/insufficient_info is our assumption (policy + deciding record); the brief does not define it."
+}

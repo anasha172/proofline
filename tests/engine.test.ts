@@ -260,7 +260,7 @@ describe("model extraction", () => {
     const f = (async () => { called = true; return new Response("{}"); }) as unknown as typeof fetch;
     const out = await runWith(demo, { apiKey: undefined, fetchImpl: f });
     expect(called).toBe(false);
-    expect(out.e.notes[0]).toMatch(/no GROQ_API_KEY/);
+    expect(out.e.notes[0]).toMatch(/no model API key configured/);
     expect(out.decision).toBe("eligible");
   });
 
@@ -277,5 +277,62 @@ describe("Phase 3 paired cases (rules path)", () => {
     const f = fixture(name);
     const out = runRules(f.request);
     expect({ decision: out.decision, evidence: out.evidence }).toEqual(f.expected);
+  });
+});
+
+/* ---------------- Phase 5: provider chain ---------------- */
+import type { Provider } from "../src/engine/extract";
+
+describe("provider chain: Groq, then Gemini, then rules", () => {
+  const demo = fixture("demo").request;
+  const groq: Provider = { name: "groq", url: "https://groq.test/chat", apiKey: "g", model: "openai/gpt-oss-120b" };
+  const gemini: Provider = { name: "gemini", url: "https://gemini.test/chat", apiKey: "m", model: "gemini-3.5-flash-lite" };
+  const route = (handlers: Record<string, () => Response | Promise<Response>>) =>
+    (async (url: string) => handlers[new URL(url).host]()) as unknown as typeof fetch;
+  const good = () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(DEMO_MODEL_OUTPUT) } }] }));
+
+  it("uses Groq when it answers", async () => {
+    const out = await runWith(demo, { providers: [groq, gemini], fetchImpl: route({ "groq.test": good, "gemini.test": () => { throw new Error("should not be called"); } }) });
+    expect(out.e.model).toBe("groq/openai/gpt-oss-120b");
+    expect(out.decision).toBe("eligible");
+  });
+
+  it("moves to Gemini on a Groq 429, without echoing the error body", async () => {
+    const out = await runWith(demo, {
+      providers: [groq, gemini],
+      fetchImpl: route({ "groq.test": () => new Response('{"error":{"message":"Rate limit reached in organization org_SECRET"}}', { status: 429 }), "gemini.test": good }),
+    });
+    expect(out.e.model).toBe("gemini/gemini-3.5-flash-lite");
+    expect(out.e.notes).toContain("groq failed: HTTP 429 rate limited");
+    expect(JSON.stringify(out.e.notes)).not.toMatch(/org_SECRET/);
+    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
+  });
+
+  it("accepts a JSON answer wrapped in a code fence", async () => {
+    const fenced = () => new Response(JSON.stringify({ choices: [{ message: { content: "```json\n" + JSON.stringify(DEMO_MODEL_OUTPUT) + "\n```" } }] }));
+    const out = await runWith(demo, { providers: [gemini], fetchImpl: route({ "gemini.test": fenced }) });
+    expect(out.e.source).toBe("model");
+  });
+
+  it("falls back to rules when every provider fails", async () => {
+    const out = await runWith(demo, {
+      providers: [groq, gemini],
+      fetchImpl: route({ "groq.test": () => new Response("x", { status: 429 }), "gemini.test": () => new Response("x", { status: 503 }) }),
+    });
+    expect(out.e.source).toBe("rules");
+    expect(out.e.notes).toEqual(["groq failed: HTTP 429 rate limited", "gemini failed: HTTP 503", "all model providers failed, rule extraction used"]);
+    expect(out).toMatchObject({ decision: "eligible", evidence: ["D1", "D3", "D5"] });
+  });
+
+  it("sends Gemini temperature 0 and a json_schema response format", async () => {
+    let sent: Record<string, unknown> = {};
+    const spy = (async (_u: string, init: RequestInit) => {
+      sent = JSON.parse(init.body as string);
+      return good();
+    }) as unknown as typeof fetch;
+    await runWith(demo, { providers: [gemini], fetchImpl: spy });
+    expect(sent.model).toBe("gemini-3.5-flash-lite");
+    expect(sent.temperature).toBe(0);
+    expect((sent.response_format as { type: string }).type).toBe("json_schema");
   });
 });

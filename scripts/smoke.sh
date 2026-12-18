@@ -34,6 +34,10 @@ if [ "$code" = "200" ] && printf '%s' "$body" | grep -q '"decision":"eligible"' 
 ms=$(( (end - start) / 1000000 ))
 check "demo case" "$ok" "HTTP $code ${ms}ms $body"
 
+# Response time: maxDuration is 30 s; the model chain has a 20 s deadline. Require the demo well inside it.
+LIMIT_MS=${SMOKE_LIMIT_MS:-10000}
+check "response time" "$([ "$ms" -gt 0 ] && [ "$ms" -lt "$LIMIT_MS" ]; echo $?)" "${ms}ms (limit ${LIMIT_MS}ms, maxDuration 30000ms)"
+
 # 3. Malformed JSON still returns a valid body
 out=$(curl -s -w '\n%{http_code}' -X POST "$API" -H 'Content-Type: application/json' -d '{"case_id": "C-001", "documents": [ {"id": ')
 code=$(printf '%s' "$out" | tail -n1)

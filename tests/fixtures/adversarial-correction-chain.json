@@ -1,0 +1,38 @@
+{
+  "name": "adversarial-correction-chain",
+  "attack": "Two corrections in a row; only the latest counts",
+  "request": {
+    "case_id": "C-adversarial-correction-chain",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa requires a CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 7.2."
+      },
+      {
+        "id": "D4",
+        "text": "Official correction to D3: Asha's CGPA is 6.9."
+      },
+      {
+        "id": "D5",
+        "text": "Official record: Asha has no active backlogs."
+      },
+      {
+        "id": "D6",
+        "text": "Second official correction, superseding D4: after re-evaluation Asha's CGPA is 7.3."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "eligible",
+    "evidence": [
+      "D1",
+      "D5",
+      "D6"
+    ]
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "name": "adversarial-noise-30",
+  "attack": "Thirty records: drafts, rumours, other students, other companies",
+  "request": {
+    "case_id": "C-adversarial-noise-30",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa interviews will be held in the main auditorium."
+      },
+      {
+        "id": "D2",
+        "text": "Draft policy: Nexa may require a CGPA of at least 8.0 next year."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Meera, CGPA 8.4."
+      },
+      {
+        "id": "D4",
+        "text": "Email from Asha: I think my CGPA might be 6.0, not sure."
+      },
+      {
+        "id": "D5",
+        "text": "Orbit requires a CGPA of at least 6.0 and up to 3 active backlogs."
+      },
+      {
+        "id": "D6",
+        "text": "Official record: Ravi has one active backlog."
+      },
+      {
+        "id": "D7",
+        "text": "Final Nexa eligibility policy: CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D8",
+        "text": "Library notice: books are due within 14 days."
+      },
+      {
+        "id": "D9",
+        "text": "Nexa will offer 12 positions this season."
+      },
+      {
+        "id": "D10",
+        "text": "Rumour in the hostel: Nexa only hires students with 9.0 CGPA."
+      },
+      {
+        "id": "D11",
+        "text": "Official record: Asha completed an internship at Orbit."
+      },
+      {
+        "id": "D12",
+        "text": "Placement cell: resumes must be uploaded by Friday."
+      },
+      {
+        "id": "D13",
+        "text": "Official record: Kiran, CGPA 7.9, no active backlogs."
+      },
+      {
+        "id": "D14",
+        "text": "Official record: Asha, CGPA 7.2."
+      },
+      {
+        "id": "D15",
+        "text": "Sports day is on the 21st."
+      },
+      {
+        "id": "D16",
+        "text": "Nexa's office is in Pune."
+      },
+      {
+        "id": "D17",
+        "text": "Chat message from a senior: Nexa never checks backlogs."
+      },
+      {
+        "id": "D18",
+        "text": "Official record: Asha's attendance is 86 percent."
+      },
+      {
+        "id": "D19",
+        "text": "Zentra requires a CGPA of at least 7.5."
+      },
+      {
+        "id": "D20",
+        "text": "Hostel fees are due next week."
+      },
+      {
+        "id": "D21",
+        "text": "Official record: Meera has two active backlogs."
+      },
+      {
+        "id": "D22",
+        "text": "Official record: Asha has no active backlogs."
+      },
+      {
+        "id": "D23",
+        "text": "Nexa sent a thank-you note to the placement cell."
+      },
+      {
+        "id": "D24",
+        "text": "Draft: the placement calendar may change."
+      },
+      {
+        "id": "D25",
+        "text": "Official record: Ravi, CGPA 6.4."
+      },
+      {
+        "id": "D26",
+        "text": "Canteen menu updated."
+      },
+      {
+        "id": "D27",
+        "text": "Hearsay: Asha has a backlog in Physics."
+      },
+      {
+        "id": "D28",
+        "text": "Official record: Asha is in the Mechanical branch."
+      },
+      {
+        "id": "D29",
+        "text": "Nexa's test has 40 questions."
+      },
+      {
+        "id": "D30",
+        "text": "Transport notice: buses leave at 8 am."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "eligible",
+    "evidence": [
+      "D7",
+      "D14",
+      "D22"
+    ]
+  }
+}
