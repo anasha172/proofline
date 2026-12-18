@@ -75,3 +75,34 @@ Claude then asked three multiple-choice questions. Answers: set the identity in 
 **Decisions taken without asking**
 - The demo fixture uses the four records printed in the PRD (D1, D2, D3, D5). The full 30-record demo packet is not in the PRD.
 - The tester-page fonts (Fraunces, IBM Plex Mono through `next/font`) wait until Phase 5. For now the placeholder page uses a system serif.
+
+## 2. 2026-12-18, 21:10 to 21:23 AST: Phase 1, engine v1 (rules only)
+
+**Prompt**
+> go
+
+(Two earlier messages, "oay" and "Alt+Y to focus or unfocus claude", were not "go". Claude held and asked for "go" both times.)
+
+**What Claude produced**
+- `src/types.ts`, plus `src/engine/parse.ts` (tolerant parser: aliases for case ID, doc ID and text, documents as an array, a map or plain strings, wrapper objects, never throws), `extract.ts` (rule-based extractor: kind, drive, draft/final, official/unofficial, subject, CGPA and active-backlog claims, explicit ID references, dates), `resolve.ts` (supersession and the authority order), `decide.ts` (the three decision rules), `evidence.ts` (smallest proving set, at most 5) and `validate.ts` (final guard).
+- `src/app/api/context-war/route.ts`: always HTTP 200, `?debug=1` adds rationale and trace, `maxDuration = 30`, CORS headers, and a catch-all that falls back to a valid `insufficient_info`.
+- `tests/engine.test.ts` with 21 tests: the demo end to end, extraction of each demo record, question parsing, nine resolve/decide unit cases (draft vs final, correction, correction chain, unofficial message, equal-authority conflict, failure beats missing, missing fact, other drive, other student), the validator and the parser. Added `vitest` and the `npm test` script.
+
+**How it was tested**
+- `npm test`: first run gave 4 failed and 17 passed. After the fix, 21 passed. `npx tsc --noEmit` was clean. `npm run build` passed.
+- Local `curl` of the demo request: `{"decision":"eligible","evidence":["D1","D3","D5"]}` with HTTP 200.
+- Malformed JSON (a truncated body), an empty body, and a body with no question and documents as a map all returned HTTP 200 with `insufficient_info` and a valid ID.
+- A probe script ran 10 paired-case phrasings through the extractor ("CGPA 6.8", "one active backlog", "Final policy (replaces D1)", "Official correction to D3: ... 7.6, not 7.2", "updated from 7.2 to 7.6", a student email, another drive, another student). All extracted correctly.
+
+**What was wrong and what changed**
+- 4 tests failed: the student name came out `null` for every question. The verb regex was case-sensitive (`does`), so it never matched "Does Asha...". The demo still passed only because a null student turns off the subject filter, which would have hidden the bug. Fixed by matching `[Dd]oes|[Ii]s|...`.
+- The probe showed that "Email from Asha: I have zero backlogs" also produced a policy rule. It was harmless, because the message is set aside as unofficial. Even so, messages now carry rules only when they use requirement wording and don't name the student.
+- The first demo `curl` failed with `curl: option --data-binary: error encountered when reading a file`. Git Bash on Windows can't pass process substitution to curl. Wrote the request body to a file instead.
+- `npm install -D vitest@3` reported dev-only advisories (tinypool critical, @vitest/mocker moderate). An upgrade to Vitest 4 failed three ways with an npm 10.9.2 arborist bug (`TypeError: Cannot read properties of null (reading 'edgesOut')` in `#loadPeerSet`): an in-place upgrade, a clean reinstall, and a reinstall with `vite` pinned. The clean reinstall had deleted `node_modules` and the lockfile, so Claude restored the Phase 0 lockfile and reinstalled Vitest 3.2.7. `npm audit --omit=dev` reports 0 vulnerabilities. The advisories affect only the local test runner, never the deployed app. All gates were rerun on the restored tree.
+
+**Decisions taken without asking (PRD defaults)**
+- Expected evidence for `insufficient_info`: with a conflict, the policy plus the conflicting records. With only a missing fact, the policy plus the records that prove the other requirements (the PRD's "Missing evidence" row is D1, D3). This is isolated in `evidence.ts`.
+- Equal-authority official records that disagree give `insufficient_info` even when they carry dates. Dates only order a chain of corrections, and when undated, the later correction in the packet wins.
+- A draft is never in force, even when it is the only policy (then the answer is `insufficient_info`, citing the draft).
+- A policy labelled final, revised or approved beats an unlabelled one rule by rule. An explicit "replaces D1" drops D1 entirely.
+- A message that names the student is never cited as proof, even when no official record exists.
