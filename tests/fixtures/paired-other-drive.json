@@ -1,0 +1,38 @@
+{
+  "name": "paired-other-drive",
+  "change": "A policy for a different company asks for 8.0",
+  "request": {
+    "case_id": "C-paired-other-drive",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa requires a CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Draft policy: Nexa requires a CGPA of at least 7.5."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 7.2."
+      },
+      {
+        "id": "D4",
+        "text": "Orbit requires a CGPA of at least 8.0."
+      },
+      {
+        "id": "D5",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "eligible",
+    "evidence": [
+      "D1",
+      "D3",
+      "D5"
+    ]
+  }
+}

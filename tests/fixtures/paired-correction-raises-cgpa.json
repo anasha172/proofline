@@ -1,0 +1,38 @@
+{
+  "name": "paired-correction-raises-cgpa",
+  "change": "Official correction replaces 7.2 with 7.6 under a 7.5 final policy",
+  "request": {
+    "case_id": "C-paired-correction-raises-cgpa",
+    "question": "Does Asha qualify for the Nexa drive?",
+    "documents": [
+      {
+        "id": "D1",
+        "text": "Nexa requires a CGPA of at least 7.0 and zero active backlogs."
+      },
+      {
+        "id": "D2",
+        "text": "Final policy: Nexa requires a CGPA of at least 7.5 and zero active backlogs. This replaces D1."
+      },
+      {
+        "id": "D3",
+        "text": "Official record: Asha, CGPA 7.2."
+      },
+      {
+        "id": "D4",
+        "text": "Official correction to D3: Asha's CGPA is 7.6, not 7.2."
+      },
+      {
+        "id": "D5",
+        "text": "Official record: Asha has no active backlogs."
+      }
+    ]
+  },
+  "expected": {
+    "decision": "eligible",
+    "evidence": [
+      "D2",
+      "D4",
+      "D5"
+    ]
+  }
+}

@@ -167,3 +167,31 @@ Human decision: use Groq instead of Anthropic for the model call. The key was ad
 - Default model `openai/gpt-oss-120b` with strict schema. Other models get `json_object` mode.
 - Timeout 9000 ms against `maxDuration` 30.
 - The model path was tested on production, because the key exists only there (Secret env vars cannot be pulled locally).
+
+## 5. 2026-12-18, 21:56 to 22:14 AST: Phase 4, fixtures and scorer
+
+**Prompts**
+> push
+
+> go
+
+**What Claude produced**
+- Pushed `main` and `phase-3-pass` after the authorship check.
+- Five more paired fixtures, completing the PRD table of nine golden cases: `paired-correction-raises-cgpa`, `paired-misleading-message`, `paired-missing-evidence`, `paired-equal-authority-conflict`, `paired-other-drive`. The six cases whose expected evidence rests on our assumption carry an `evidence_assumption` field. The scorer marks them with `*`.
+- `scripts/score.ts` (`npm run score`): 40 for the decision plus `min(60, 120 × matches ÷ (submitted + expected))`, best over `expected.evidence` and any `expected.alternatives`, and 0 for any invalid response (not HTTP 200, a bad decision, 0 or more than 5 IDs, repeats, or unknown IDs). It runs in-process through the real route handler, or against `--url`. Flags: `--rules`, `--delay ms`. It prints which extractor answered each case and exits 1 if any case is below 100. On every run it first checks its own formula against the PRD's worked examples (100 / 88 / 85).
+- `tests/api.test.ts`, 31 contract tests through the route handler: all fixtures; default shape is exactly `{decision, evidence}`; `?debug=1` adds rationale and trace; OPTIONS 204 with CORS; 11 malformed bodies (truncated JSON, empty, plain text, `null`, a number, a string, an array, no documents, documents as a string, empty documents); missing question; null entries and numeric IDs; alias fields; documents as a map; a 30-record packet with 26 noise records; a simulated model timeout (fallback in under 2 s); a model returning junk; evidence capped at 5 when a proof would need 7.
+
+**How it was tested**
+- `npm test`: 65 passed (34 engine + 31 API). `tsc --noEmit` clean.
+- `npm run score` (in-process, rules): 9/9 at 100.
+- `npm run score -- --url https://proofline-one-taupe.vercel.app --rules`: 9/9 at 100.
+- `npm run score -- --url https://proofline-one-taupe.vercel.app --delay 20000`: 9/9 at 100, `answered by: model 9`, 1.6 to 3.7 s per case.
+
+**What was wrong and what changed**
+- The first `npm run score` printed nothing and exited 0, which a careless check could read as a pass. `require.main === module` is never true under vite-node, which runs the file as ESM. A second attempt checked `process.argv[1]`, but vite-node puts its own path there. Fixed by calling `main()` unconditionally, since the file is only ever run as a script.
+- **The first live scorer run reported 9/9 at 100, but four cases answered in about 320 ms, too fast for the model.** Rechecking with `?debug=1` showed three of them had fallen back to rules after Groq returned `HTTP 429: Rate limit reached for model openai/gpt-oss-120b ... on tokens per minute` (on-demand tier). The 100s were real, but the run was not on the model path as it appeared. Added an extractor column and a per-run "answered by" count to the scorer, plus `--delay`. After a 60 s wait, the delayed run was 9/9 on the model.
+- One API test had a muddled expectation (`demo.expected.evidence && {...}`). Rewritten as `toEqual(demo.expected)`.
+
+**Open issues carried to Phase 5**
+- Rate limit: if judges send cases quickly, most will be answered by the rules extractor. The fallback quality therefore matters more than assumed, starting with the "arrears" and drive-name gaps found in Phase 3.
+- The 429 error text in `?debug=1` output includes the Groq organisation ID. It is not a secret, but debug output should not echo provider error bodies. To trim in Phase 5.
