@@ -238,3 +238,52 @@ Human decisions: push at the end of every phase from now on. Add Gemini as a sec
 - Gemini model `gemini-3.5-flash-lite` (override with `GEMINI_MODEL`).
 - The page never auto-runs on load, to save model calls under rate limits. Editing the case clears the old result.
 - Test-only query switches `extractor`, `llm_timeout_ms` (can only lower) and `providers`. None of them can change a rule or the decision logic.
+
+## 7. 2026-12-18, 22:55 to 23:45 AST: Phase 3 rework, rules first
+
+**Prompt**
+> Phase 3 is not PASS yet. Fix these, then re-run the gates and send the phase report:
+> 1. Make the rule-based extractor the default path. Call the model only for records the rules cannot parse, and send only those records.
+> 2. Give the model call a hard total time limit of a few seconds. No retries on 429 or 503. On any failure, return the rules answer immediately.
+> 3. Add an in-memory circuit breaker: after a failure, skip the model for 60 seconds.
+> 4. Cache results by a hash of the request body.
+> 5. Add src/app/icon.svg to fix the favicon 404.
+> 6. Fix the two page bugs from the browser check. List them in your report.
+> 7. Write 10 reworded fixtures: the same facts as existing cases in different words. Run the rules-only path on them and report the score.
+> Gate: the endpoint returns a valid answer with the model disabled, with the model timing out, and with the model returning 429. Show the output for each.
+
+**What Claude produced**
+- `extract.ts`: the rules run on every request. `needsModel()` flags a record only when it uses CGPA, backlog or other requirement wording (backlogs, arrears, KTs, ATKT, attendance, %, ...) and the rules parsed no value for it. Messages are never sent. Only the flagged records go to the model, and the answers are merged back by ID (source `rules+model`).
+- Only one provider is tried per request (Groq; Gemini only if no Groq key), with a single call, no retries and a 4 s hard limit (`LLM_TIMEOUT_MS`). Any failure (timeout, 429, 503, junk JSON, no `records` array) returns the rules answer straight away.
+- Circuit breaker held in module memory: after a failure the model is skipped for 60 s, and the trace says so.
+- `route.ts`: result cache keyed by the SHA-256 of the raw body plus the test switches. 500 entries, 10 min TTL, can be turned off with `PROOFLINE_CACHE=off`.
+- `src/app/icon.svg` (an index card on a line in the page palette). The inline data-URI icon was removed from `layout.tsx`.
+- 10 reworded fixtures in `tests/fixtures/reworded/`. Each records which case it rewords.
+- `.env.example` comments updated for the 4 s limit, the single provider, `MODEL_API_URL` (testing only) and `PROOFLINE_CACHE`.
+
+**The two page bugs (found by the Phase 5 browser check, both fixed)**
+1. A 441 px horizontal overflow at a 375 px phone width. Grid children would not shrink below their content width. Fixed with `.grid > * { min-width: 0 }`. Re-check: overflow 0 / 0 px.
+2. `/favicon.ico` returned 404. Now `src/app/icon.svg` is served (`/icon.svg` returns 200 `image/svg+xml`, locally and on production) and linked from `<head>`.
+
+**How it was tested**
+- `npm test`: 79 passed. New tests: the demo never calls the model; only D5 of the KT case is flagged and sent; 429, 503 and junk responses each make exactly one call and open the breaker; an 80 ms timeout; the model is skipped while the breaker is open and used again after 60 s; a cache hit makes no second fetch.
+- Local gate against `next start`, with a fake key and a local stub model server (`MODEL_API_URL`), using a case where D5 needs the model:
+  - model disabled: HTTP 200 in 0.05 s, `insufficient_info [D1, D3]`, "model skipped: rules requested".
+  - model hanging: HTTP 200 in 4.10 s, the rules answer, "groq failed: timeout after 4000 ms". The next request (different body) took 0.009 s with "circuit open". The same body again was a cache hit in 0.008 s.
+  - model returning 429: HTTP 200 in 0.09 s, the rules answer, "HTTP 429 rate limited rate_limit_exceeded". The next request was skipped by the breaker. The stub log shows exactly one call per scenario (no retries).
+- Production (commit 919d6c3): `?extractor=rules` gave 200 and the rules answer. `?llm_timeout_ms=1` gave 200 with "timeout after 1 ms", and the next request was "circuit open". After 65 s the real Groq call returned `ineligible [D1, D5]` with "sent 1 of 4 records" in 570 to 730 ms. Smoke PASS. Live scorer: all 16 original cases at 100.
+- Browser check on the build: 18 animations, Escape skip, reduced motion 0 animations, 0 px overflow at phone width, no external requests, no console errors.
+
+**What failed and was revised**
+- After the refactor, 3 tests failed. Two route tests used the demo, which no longer reaches the model, so they were rewritten with the KT case. The third was a real bug: a JSON string with no `records` array counted as model success. `extractWithModel` now throws in that case.
+- **Reworded fixtures, rules only: mean 66.2 / 100, 5 of 10 at 100.** All 5 failures are confident misparses, not unparsed records, so `needsModel()` did not send any of them to the model:
+  - "a student needs a CGPA of 7.0" read as a student fact, because "needs" is not policy wording.
+  - "Draft (not yet approved)" read as final, because the word "approved" matched.
+  - "Asha wrote to the placement office saying" read as an official record.
+  - "CGPA not below 7.0" parsed as `<= 7`.
+  - "(now withdrawn)" not treated as superseded, and "Nexa rules for 2026 ... replacing" read as a correction fact.
+- Not fixed in this pass. The proposed rule fixes are in the phase report, awaiting the human's decision.
+
+**Decisions taken without asking**
+- Model time limit 4 s. One provider per request, so Gemini is no longer a second try after Groq.
+- Reworded fixtures kept in their own folder. The scorer still exits 1 on them because they are below 100.
