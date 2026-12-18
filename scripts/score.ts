@@ -9,6 +9,7 @@
  *   npm run score                          # in-process, through the real route handler
  *   npm run score -- --url https://...     # against a deployed URL
  *   npm run score -- --rules               # force the rule extractor
+ *   npm run score -- --url https://... --providers gemini   # only this model provider
  *   npm run score -- --url https://... --delay 15000   # pause between cases (model rate limits)
  *   npm run score -- tests/fixtures/demo.json   # one or more fixture files
  * Exits 1 when any case scores below 100 or any response is invalid.
@@ -60,8 +61,8 @@ function fixtureFiles(args: string[]): string[] {
   return walk(join(__dirname, "..", "tests", "fixtures")).sort();
 }
 
-async function call(f: Fixture, url: string | null, rules: boolean): Promise<{ status: number; body: unknown; ms: number }> {
-  const qs = rules ? "?debug=1&extractor=rules" : "?debug=1";
+async function call(f: Fixture, url: string | null, rules: boolean, providers = ""): Promise<{ status: number; body: unknown; ms: number }> {
+  const qs = (rules ? "?debug=1&extractor=rules" : "?debug=1") + (providers ? `&providers=${providers}` : "");
   const init = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f.request) };
   const t0 = Date.now();
   const res = url ? await fetch(`${url.replace(/\/$/, "")}/api/context-war${qs}`, init) : await POST(new Request(`http://local/api/context-war${qs}`, init));
@@ -82,7 +83,10 @@ async function main() {
   const rules = args.includes("--rules");
   const delayIdx = args.indexOf("--delay");
   const delayMs = delayIdx >= 0 ? Number(args[delayIdx + 1]) || 0 : 0;
-  const files = fixtureFiles(args.filter((_, i) => !(urlIdx >= 0 && i === urlIdx + 1) && !(delayIdx >= 0 && i === delayIdx + 1)));
+  const provIdx = args.indexOf("--providers");
+  const providers = provIdx >= 0 ? args[provIdx + 1] : "";
+  const skip = new Set([urlIdx, delayIdx, provIdx].filter((i) => i >= 0).map((i) => i + 1));
+  const files = fixtureFiles(args.filter((_, i) => !skip.has(i)));
 
   // Formula self-check against the PRD's worked examples for the demo case.
   const want = { decision: "eligible", evidence: ["D1", "D3", "D5"] };
@@ -95,7 +99,7 @@ async function main() {
   console.log(`formula check (PRD: exact 100, two of three 88, three plus two extra 85): ${checks.join(" / ")} ${ok ? "OK" : "MISMATCH"}`);
   if (!ok) process.exit(1);
 
-  console.log(`Scoring ${files.length} cases against ${url ?? "the in-process route"}${rules ? " (rules only)" : ""}\n`);
+  console.log(`Scoring ${files.length} cases against ${url ?? "the in-process route"}${rules ? " (rules only)" : ""}${providers ? ` (providers: ${providers})` : ""}\n`);
   const pad = (s: string, n: number) => s.padEnd(n);
   console.log(`${pad("case", 34)}${pad("decision (got / want)", 40)}${pad("evidence (got / want)", 34)}${pad("ms", 7)}${pad("score", 7)}extractor`);
   console.log("-".repeat(140));
@@ -107,7 +111,7 @@ async function main() {
     if (n > 0 && delayMs) await new Promise((r) => setTimeout(r, delayMs));
     const f = JSON.parse(readFileSync(file, "utf8")) as Fixture;
     const ids = (f.request.documents ?? []).map((d) => String(d.id));
-    const { status, body, ms } = await call(f, url, rules);
+    const { status, body, ms } = await call(f, url, rules, providers);
     const invalid = status !== 200 ? `HTTP ${status}` : isValid(body, ids);
     const got = (invalid ? { decision: "INVALID", evidence: [] } : body) as { decision: string; evidence: string[] };
     const score = invalid ? 0 : scoreCase(got, f.expected);
