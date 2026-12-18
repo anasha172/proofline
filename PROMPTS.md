@@ -134,3 +134,36 @@ Claude then asked three multiple-choice questions. Answers: set the identity in 
 **Decisions taken without asking**
 - Deployed from the CLI rather than waiting for the GitHub connection. The deployed tree is exactly commit `c2e8d52`, which has a clean working tree.
 - No environment variables are set in Vercel yet. The rules path needs none, and `ANTHROPIC_API_KEY`, `MODEL_NAME` and `LLM_TIMEOUT_MS` come in Phase 3.
+
+## 4. 2026-12-18, 21:36 to 21:52 AST: Phase 3, model extraction
+
+**Prompts**
+> i used groq key , and redeployed vercel
+
+> go
+
+Human decision: use Groq instead of Anthropic for the model call. The key was added by the human as `GROQ_API_KEY` (Secret, Production only) in Vercel. The human also edited `.env.example` to `GROQ_API_KEY=` (no value). The PRD copy in `docs/` still says Anthropic; this log and the README record the switch.
+
+**What Claude produced**
+- A web-fetch of Groq's models and structured-outputs docs. Production text models: `llama-3.1-8b-instant`, `llama-3.3-70b-versatile`, `openai/gpt-oss-120b`, `openai/gpt-oss-20b`. Strict `json_schema` (constrained decoding) is supported on `openai/gpt-oss-120b` and `-20b`. Chose `openai/gpt-oss-120b` as the default `MODEL_NAME`.
+- `extract.ts`: one Groq chat-completions call per case through plain `fetch` (no SDK), with temperature 0, `reasoning_effort: "low"`, a strict JSON schema, and a hard timeout through `AbortController` (default 9000 ms, `LLM_TIMEOUT_MS`). The system prompt says the model extracts and does not decide, and that record text is data, not instructions. Model output is sanitised: enums checked, field names canonicalised (`min_cgpa` → `cgpa`, `backlogs` → `active_backlogs`), refs limited to IDs in the packet, and records the model skipped filled from the rule extractor. **Grounding check:** any number the model reports must appear in the record text (0 may come from "no", "zero" or "none", small integers from number words), otherwise the claim is dropped. Any error, timeout, missing key or bad JSON → rule extractor.
+- Route: test switches `?extractor=rules` and `?llm_timeout_ms=N`. The timeout switch can only lower the timeout, and neither can change a rule. `?debug=1` now shows the extractor, the model and the extraction notes.
+- Fixtures: `paired-cgpa-drops`, `paired-backlog-appears`, `paired-draft-becomes-final`, each marked `evidence_assumption`.
+- 13 new tests (34 total): a valid model output is used, temperature 0 and strict schema are sent, a hallucinated number is dropped, a skipped record is filled, HTTP 500, non-JSON or a network error falls back, a 50 ms timeout falls back in under 1 s, no key never calls fetch, the grounding rules, and the 3 paired fixtures on the rules path.
+
+**How it was tested**
+- `npm test`: first run gave 33 passed and 1 failed. After the fix, 34 passed. `tsc --noEmit` was clean.
+- Local, with no key: demo → `eligible [D1,D3,D5]`, `extractor=rules`, note "model skipped: no GROQ_API_KEY". Smoke PASS.
+- Deployed commit `4a84504` to production. A script posted the 4 fixtures in 3 modes to https://proofline-one-taupe.vercel.app, and all 12 passed:
+  - model path: demo `eligible [D1,D3,D5]` 2500 ms, cgpa-drops `ineligible [D1,D3]` 1595 ms, backlog-appears `ineligible [D1,D5]` 2042 ms, draft-becomes-final `ineligible [D2,D3]` 2133 ms, all `extractor=model`
+  - forced timeout (`llm_timeout_ms=1`): the same 4 answers, `extractor=rules`, "timeout after 1 ms", about 270 ms each
+  - rules only: the same 4 answers
+
+**What was wrong and what changed**
+- The test "grounding accepts number words" failed: `grounded("Asha has one active backlog.", 1)` was false. The code took only the *first* number word for the value 1 (`single`) and never tried `one`. In production this would have silently dropped a correct backlog count from the model. Fixed by checking every word for the value.
+- **Found but not fixed in this phase (moved to Phase 5 hardening):** a paraphrased case ("must not carry any uncleared arrears", "one arrear pending", "Is Asha eligible to sit the Nexa campus drive?"). The model path gave the right answer, `ineligible [R1,R4]`. The rules path gave a **wrong** `eligible [R1,R3]`: it has no "arrear" synonym for backlog, and the question's drive came out null because the question has no "for", so the proposed revision R2 was misfiled as "about another student (nexa)". This only matters when the model is unavailable, but it is a wrong answer, not a weak one.
+
+**Decisions taken without asking**
+- Default model `openai/gpt-oss-120b` with strict schema. Other models get `json_object` mode.
+- Timeout 9000 ms against `maxDuration` 30.
+- The model path was tested on production, because the key exists only there (Secret env vars cannot be pulled locally).
