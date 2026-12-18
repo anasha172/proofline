@@ -106,3 +106,31 @@ Claude then asked three multiple-choice questions. Answers: set the identity in 
 - A draft is never in force, even when it is the only policy (then the answer is `insufficient_info`, citing the draft).
 - A policy labelled final, revised or approved beats an unlabelled one rule by rule. An explicit "replaces D1" drops D1 entirely.
 - A message that names the student is never cited as proof, even when no official record exists.
+
+## 3. 2026-12-18, 21:24 to 21:35 AST: Phase 2, first live deploy
+
+**Prompts**
+> you install the CLI and i log in with my own account
+
+> go and push
+
+> done
+
+**What Claude produced**
+- Installed Vercel CLI 69.5.0 globally. The human ran `vercel login` with their own account.
+- Before pushing, verified authorship (author and committer `anasha172` on every commit, no Claude author or trailer). Pushed `main`, `phase-0-pass` and `phase-1-pass`. GitHub links both commits to the `anasha172` account.
+- `scripts/smoke.sh`: GET `/` must be 200 (no login wall), the demo must return `eligible` with exactly D1, D3, D5, and malformed JSON must return 200 with a valid body. It prints PASS/FAIL per check and exits non-zero on any failure.
+- `vercel link` created the Vercel project `proofline`. Production deploy of commit `c2e8d52` with `vercel deploy --prod`: https://proofline-one-taupe.vercel.app
+
+**How it was tested**
+- `scripts/smoke.sh http://localhost:3123`: all PASS. Negative check against a dead port (`localhost:3999`): `SMOKE FAIL`, as intended.
+- `scripts/smoke.sh https://proofline-one-taupe.vercel.app`: page HTTP 200; demo `{"decision":"eligible","evidence":["D1","D3","D5"]}` in 853 ms; malformed JSON `{"decision":"insufficient_info","evidence":["D1"]}`; `SMOKE PASS`. These were plain curl requests with no cookies or auth, so production is not behind deployment protection.
+
+**What was wrong and what changed**
+- The first `vercel whoami` after "go and push" still said logged out. Claude pushed (authorship already verified), wrote the smoke script, and waited for the login.
+- `vercel link` could not connect the GitHub repo: `Error: Failed to link anasha172/proofline. You need to add a Login Connection to your GitHub account first. (400)`. The Vercel account has no GitHub login connection. Worked around it by deploying the committed tree from the CLI. Auto-deploy on push waits until the human adds the connection and Claude runs `vercel git connect`.
+- `vercel link` also appended `.vercel` and `.env*` to `.gitignore` (both already covered) and wrote a `.env.local` holding a `VERCEL_OIDC_TOKEN` (redacted, never committed). Removed the duplicate lines, and deleted `.env.local` so a CLI deploy could not upload it. Proofline does not use Vercel's AI Gateway, which is the only thing that token is for.
+
+**Decisions taken without asking**
+- Deployed from the CLI rather than waiting for the GitHub connection. The deployed tree is exactly commit `c2e8d52`, which has a clean working tree.
+- No environment variables are set in Vercel yet. The rules path needs none, and `ANTHROPIC_API_KEY`, `MODEL_NAME` and `LLM_TIMEOUT_MS` come in Phase 3.
